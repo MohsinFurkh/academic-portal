@@ -95,8 +95,8 @@ def build():
 </p>
 <h1 class="hero__title">Everything I teach, kept in one place.</h1>
 <p class="hero__lede">Lecture notes, slide decks, class tests, quizzes, assignments and
-reading lists for B.Tech and M.Tech Computer Science students. Five courses are running
-this semester; everything taught earlier stays online.</p>
+reading lists for B.Tech and M.Tech Computer Science students. Materials from earlier
+semesters remain available for revision.</p>
 <div class="hero__search">{S.search("hero")}</div>
 <p class="hero__jump">
 <span>Jump to</span>

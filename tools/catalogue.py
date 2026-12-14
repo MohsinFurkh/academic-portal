@@ -9,9 +9,9 @@ SESSIONS = [
     {
         "key": "current",
         "name": "Current teaching",
-        "period": "June – December 2026",
+        "period": "January – May 2027",
         "quiet": False,
-        "note": "Actively taught this semester. Material is added as each lecture is delivered.",
+        "note": "Lecture notes, worked examples and practice for the current semester.",
     },
     {
         "key": "open",
@@ -21,6 +21,13 @@ SESSIONS = [
         "note": "Not tied to a semester or a timetable. Written to be worked through "
                 "alone, in order, by anyone who wants the mathematics as well as the "
                 "algorithms.",
+    },
+    {
+        "key": "completed",
+        "name": "Completed courses",
+        "period": "June – December 2026",
+        "quiet": True,
+        "note": "Course materials remain available for revision.",
     },
     {
         "key": "previous",
@@ -42,64 +49,16 @@ SESSIONS = [
 COURSES = [
     # ---- Current ---------------------------------------------------------
     {
-        "dir": "Devops Overview",
-        "title": "DevOps Overview",
-        "code": "CSDV3016",
-        "field": "Software Engineering",
+        "dir": "Discrete Mathematics",
+        "title": "Discrete Mathematics",
+        "code": "CSEG2006",
+        "field": "Core CS",
         "session": "current",
         "status": "current",
-        "desc": "The evolution from waterfall to agile, the DevOps principles that "
-                "followed, the CI/CD toolchain, distributed version control, and "
-                "monitoring through to DevSecOps.",
-        "meta": ["5 units", "18 lectures", "2 quizzes"],
-    },
-    {
-        "dir": "DevOps",
-        "title": "DevOps",
-        "code": "CSDV3017",
-        "field": "Software Engineering",
-        "session": "current",
-        "status": "current",
-        "desc": "DevOps in depth: business context and team dynamics, adoption and "
-                "architecture, core practices, tooling, testing and deployment, and "
-                "issue tracking.",
-        "meta": ["7 units", "18 lectures", "2 quizzes"],
-    },
-    {
-        "dir": "DevOps Automation",
-        "title": "DevOps Automation",
-        "code": "CSDV2008",
-        "field": "Linux &amp; Automation",
-        "session": "current",
-        "status": "current",
-        "desc": "The software delivery pipeline, Linux automation scenarios, cron "
-                "scheduling, the Linux environment, and production-quality shell "
-                "scripting. Activity-led, with a terminal open throughout.",
-        "meta": ["5 units", "10 lectures", "Syllabus PDF"],
-    },
-    {
-        "dir": "Modeling and Simulation",
-        "title": "Modelling and Simulation",
-        "code": "CSEG8003",
-        "field": "Computational Science",
-        "session": "current",
-        "status": "current",
-        "desc": "Simulation basics and numerical error, agent-based and complex-system "
-                "models, parallel and distributed simulation, probability and statistics "
-                "for simulation, and results analysis.",
-        "meta": ["5 units", "Unit notes", "10 experiments"],
-    },
-    {
-        "dir": "Research Methodology",
-        "title": "Research Methodology in CS",
-        "code": "CSEG3060",
-        "field": "Research Practice",
-        "session": "current",
-        "status": "current",
-        "desc": "Formulating a research problem, research methods in computing science, "
-                "literature study and research ethics, technical writing and proposals, "
-                "and intellectual property and patents.",
-        "meta": ["6 units", "2 unit notes", "4 lecture decks"],
+        "desc": "Discrete Mathematical Structures covers logic, relations, number theory, "
+                "induction, counting, graph theory and network science with worked examples "
+                "and interactive exercises.",
+        "meta": ["7 units", "45 lectures"],
     },
 
     # ---- Open ------------------------------------------------------------
@@ -115,6 +74,68 @@ COURSES = [
                 "probability it rests on, then the classical algorithms built on top. "
                 "Interactive lectures with editable Python that runs in the browser.",
         "meta": ["2 of 4 phases", "26 lectures", "Self-paced"],
+    },
+
+    # ---- Completed -------------------------------------------------------
+    {
+        "dir": "Devops Overview",
+        "title": "DevOps Overview",
+        "code": "CSDV3016",
+        "field": "Software Engineering",
+        "session": "completed",
+        "status": "completed",
+        "desc": "The evolution from waterfall to agile, the DevOps principles that "
+                "followed, the CI/CD toolchain, distributed version control, and "
+                "monitoring through to DevSecOps.",
+        "meta": ["5 units", "18 lectures", "2 quizzes"],
+    },
+    {
+        "dir": "DevOps",
+        "title": "DevOps",
+        "code": "CSDV3017",
+        "field": "Software Engineering",
+        "session": "completed",
+        "status": "completed",
+        "desc": "DevOps in depth: business context and team dynamics, adoption and "
+                "architecture, core practices, tooling, testing and deployment, and "
+                "issue tracking.",
+        "meta": ["7 units", "18 lectures", "2 quizzes"],
+    },
+    {
+        "dir": "DevOps Automation",
+        "title": "DevOps Automation",
+        "code": "CSDV2008",
+        "field": "Linux &amp; Automation",
+        "session": "completed",
+        "status": "completed",
+        "desc": "The software delivery pipeline, Linux automation scenarios, cron "
+                "scheduling, the Linux environment, and production-quality shell "
+                "scripting. Activity-led, with a terminal open throughout.",
+        "meta": ["5 units", "10 lectures", "Syllabus PDF"],
+    },
+    {
+        "dir": "Modeling and Simulation",
+        "title": "Modelling and Simulation",
+        "code": "CSEG8003",
+        "field": "Computational Science",
+        "session": "completed",
+        "status": "completed",
+        "desc": "Simulation basics and numerical error, agent-based and complex-system "
+                "models, parallel and distributed simulation, probability and statistics "
+                "for simulation, and results analysis.",
+        "meta": ["5 units", "Unit notes", "10 experiments"],
+    },
+    {
+        "dir": "Research Methodology",
+        "title": "Research Methodology in CS",
+        "code": "CSEG3060",
+        "field": "Research Practice",
+        "session": "completed",
+        "status": "completed",
+        "desc": "Formulating a research problem, research methods in computing science, "
+                "literature study and research ethics, technical writing and proposals, "
+                "and intellectual property and patents.",
+        "meta": ["6 units", "30 lecture decks", "2 unit notes"],
     },
 
     # ---- Previous session -------------------------------------------------
@@ -175,15 +196,6 @@ COURSES = [
         "desc": "Arrays, stacks and queues, and algorithm design techniques are "
                 "published; the remaining topics are listed but not yet written.",
         "meta": ["9 topics", "3 published"],
-    },
-    {
-        "dir": "Discrete Mathematics",
-        "title": "Discrete Mathematics",
-        "code": "", "field": "Core CS", "session": "archive", "status": "archived",
-        "desc": "Functions, probability and statistics, mathematical logic, and sets "
-                "and relations are published; counting, group theory and graph theory "
-                "are listed but not yet written.",
-        "meta": ["7 topics", "4 published"],
     },
     {"dir": "Operating Systems", "title": "Operating Systems", "code": "",
      "field": "Core CS", "session": "archive", "status": "empty",
