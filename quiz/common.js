@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Shared helpers: quiz JSON normalization + grading
+// Shared browser helpers for paper import and display
 // ---------------------------------------------------------------------------
 
 // Accepts either of the two formats used in this repo and returns a uniform
@@ -22,7 +22,7 @@ export function normalizeQuestions(raw) {
     let correct = [];
     let multi = false;
 
-    // Already normalized (e.g. re-read from Firestore): pass through unchanged.
+    // Already normalized by the builder.
     if (Array.isArray(q.options) && q.options[0] &&
         typeof q.options[0] === "object" && "key" in q.options[0] && "text" in q.options[0]) {
       return {
@@ -79,76 +79,6 @@ export function readMeta(raw) {
   };
 }
 
-// Compares two arrays of keys as sets.
-function sameSet(a, b) {
-  if (a.length !== b.length) return false;
-  const s = new Set(a);
-  return b.every((k) => s.has(k));
-}
-
-// Grades a single question. Exact-match rule: full marks only when the selected
-// set equals the correct set. Wrong/partial => 0 (or -negativeMarks if set).
-export function gradeQuestion(question, selectedKeys, marksPerQuestion, negativeMarks) {
-  const selected = selectedKeys || [];
-  if (selected.length === 0) return 0; // unanswered: never negative
-  if (sameSet(selected, question.correct)) return marksPerQuestion;
-  return -Math.abs(negativeMarks || 0);
-}
-
-// Grades a whole attempt. answers = { [questionId]: [keys] }
-export function gradeAttempt(questions, answers, marksPerQuestion, negativeMarks) {
-  let score = 0;
-  let correctCount = 0;
-  for (const q of questions) {
-    const sel = answers[q.id] || [];
-    const s = gradeQuestion(q, sel, marksPerQuestion, negativeMarks);
-    score += s;
-    if (s === marksPerQuestion) correctCount += 1;
-  }
-  const maxScore = questions.length * marksPerQuestion;
-  return {
-    score: Math.round(score * 100) / 100,
-    maxScore,
-    correctCount,
-    total: questions.length,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Splitting the answer key away from the student-visible quiz
-// ---------------------------------------------------------------------------
-// The student's browser must never receive `correct`. `splitKey()` produces the
-// two documents we store:
-//   quizzes/{id}    -> public: questions WITHOUT correct answers
-//   quizKeys/{id}   -> faculty only: { correct: {qid: [keys]}, roster: [...] }
-export function splitKey(questions) {
-  const publicQuestions = questions.map((q) => ({
-    id: q.id,
-    question: q.question,
-    topic: q.topic || "",
-    multi: !!q.multi,
-    shuffleOptions: q.shuffleOptions !== false,
-    options: q.options.map((o) => ({ key: String(o.key), text: o.text })),
-  }));
-  const correct = {};
-  const explanations = {};
-  questions.forEach((q) => {
-    correct[q.id] = (q.correct || []).map(String);
-    // Explanations usually give the answer away, so they are kept on the
-    // faculty side only — available for the post-quiz walkthrough.
-    if (q.explanation) explanations[q.id] = q.explanation;
-  });
-  return { publicQuestions, correct, explanations };
-}
-
-// Rebuilds gradable questions from the public doc + the faculty key document.
-export function mergeKey(publicQuestions, correctMap) {
-  return (publicQuestions || []).map((q) => ({
-    ...q,
-    correct: (correctMap && correctMap[q.id]) || [],
-  }));
-}
-
 // Normalises a pasted/uploaded roster into a clean list of SAP IDs.
 export function parseRoster(text) {
   return [...new Set(
@@ -157,16 +87,6 @@ export function parseRoster(text) {
       .map((s) => s.trim())
       .filter(Boolean)
   )];
-}
-
-// Fisher–Yates shuffle (returns a new array).
-export function shuffle(arr) {
-  const a = arr.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
 }
 
 // Deterministic shuffle: the same seed always produces the same order, so a
@@ -208,19 +128,90 @@ export function displayOptions(question, attemptId) {
   }));
 }
 
-// Compulsory reading time on the instructions screen, in seconds, before the
-// Start button unlocks. Defaults to 2 minutes; set readingMinutes: 0 on the
-// quiz to remove the gate entirely.
-export function readingSeconds(quiz) {
-  const raw = quiz ? quiz.readingMinutes : undefined;
-  if (raw === 0 || raw === "0") return 0;
-  const n = Number(raw);
-  return Math.round((Number.isFinite(n) && n > 0 ? n : 2) * 60);
+// A cleared response follows the same save path as an ordinary choice. Render
+// restored selections without queuing a change merely because the page loaded.
+export function bindResponseControls(card, dot, number, onChange) {
+  const inputs = [...card.querySelectorAll("input")];
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "btn secondary sm clear-response";
+  clear.textContent = "Clear response";
+  clear.setAttribute("aria-label", `Clear response for question ${number}`);
+  card.append(clear);
+
+  function render() {
+    const selected = [];
+    for (const input of inputs) {
+      input.parentElement.classList.toggle("checked", input.checked);
+      if (input.checked) selected.push(input.value);
+    }
+    clear.disabled = !selected.length;
+    dot.classList.toggle("answered", !!selected.length);
+    dot.setAttribute("aria-label", `Question ${number}, ${selected.length ? "answered" : "unanswered"}`);
+    return selected;
+  }
+  card.onchange = () => onChange(render());
+  clear.onclick = () => {
+    for (const input of inputs) input.checked = false;
+    onChange(render());
+    inputs[0].focus();
+  };
+  render();
 }
 
-// ---------------------------------------------------------------------------
-// Attempt timing
-// ---------------------------------------------------------------------------
+// Project the original records into the same faculty view for the monitor,
+// marks sheet and HTML report. Closing while reading creates a real receipt
+// but the paper was never shown. Preserve that record without counting a zero.
+export function rosterResults({ rows, unjoined = [] }) {
+  const joined = rows.map((r) => r.status === "submitted" && r.startedAt == null
+    ? { ...r, status: "never-started", score: null, maxScore: null, correctCount: null, graded: false }
+    : r);
+  joined.sort((a, b) => a.name.localeCompare(b.name) || a.sapId.localeCompare(b.sapId));
+  const all = joined.concat(unjoined.map((sapId) => ({ sapId, status: "never-joined" })));
+  const submitted = joined.filter((r) => r.status === "submitted");
+  const scored = submitted.filter((r) => r.score != null);
+  const neverStarted = joined.filter((r) => r.status === "never-started").length;
+  return {
+    joined, all, unjoined, neverStarted, submitted: submitted.length,
+    active: joined.length - submitted.length - neverStarted,
+    average: scored.length ? (scored.reduce((sum, r) => sum + r.score, 0) / scored.length).toFixed(2) : "–",
+  };
+}
+
+// The answer sheet and the dashboard export use the grader's exact-match rule.
+export function sameSet(a, b) {
+  if (a.length !== b.length) return false;
+  const s = new Set(a);
+  return b.every((k) => s.has(k));
+}
+
+// Only the authenticated local monitor has these records. Never copy a full
+// attempt or question into the transfer file. Keep marks in original paper
+// order even if students saw different question and option orders.
+export function facultySnapshot(result) {
+  const { quiz, now } = result;
+  const { id, title, active, questions, marksPerQuestion, negativeMarks } = quiz;
+  const rows = rosterResults(result).all.map((r) => {
+    const status = r.status === "never-joined" ? "absent"
+      : r.startedAt == null ? "joined"
+      : r.status === "in-progress" ? "started"
+      : r.graded && r.score != null ? "graded" : "submitted";
+    const score = status === "graded" ? r.score : null;
+    const marks = score === null ? [] : questions.map((q) => {
+      const selected = r.answers?.[q.id];
+      if (!selected?.length) return 0;
+      return sameSet(selected, q.correct) ? marksPerQuestion : -negativeMarks;
+    });
+    const cents = marks.reduce((sum, n) => sum + Math.round(n * 100), 0);
+    if (score !== null && cents / 100 !== score) {
+      throw new Error("Item marks disagree with a recorded score. Review the original quiz.");
+    }
+    return { sap: r.sapId, name: r.name || "", status, score, marks };
+  });
+  return { format: "academic-quiz/v1", id, title, active, exportedAt: now, marksPerQuestion,
+    negativeMarks, topics: questions.map(q => q.topic || ""), rows };
+}
+
 // A browser that has not checked in for this long is shown as "stale" in the
 // dashboard: the student crashed, slept the laptop or lost the network.
 export const STALE_MS = 60000;
@@ -229,18 +220,6 @@ export const STALE_MS = 60000;
 export function extraMinutes(attempt) {
   const n = Number(attempt && attempt.extraMinutes);
   return Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-// How long this particular attempt runs for: the quiz duration plus whatever
-// faculty granted afterwards.
-export function attemptMinutes(quiz, attempt) {
-  const base = Number((attempt && attempt.durationMinutes) || (quiz && quiz.durationMinutes)) || 0;
-  return base + extraMinutes(attempt);
-}
-
-// Safe Firestore doc id from a SAP id (doc ids can't contain / etc.).
-export function safeId(str) {
-  return String(str).trim().replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
 export function fmtTime(totalSeconds) {

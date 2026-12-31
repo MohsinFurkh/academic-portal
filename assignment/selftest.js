@@ -3,12 +3,13 @@
 // ---------------------------------------------------------------------------
 import {
   normalizeAssignment, nextSectionId, starterToHtml, sanitizeHtml, answerStats,
-  authorshipWords, mergeCounts, authorshipShares, validSplit, peerSummary, suggestedFactor,
+  authorshipWords, mergeCounts, authorshipShares, validSplit, peerSummary, suggestedFactor, initialFactor,
   checkLink, validMobile, validSap, emailDomainOk, parseGroups, effectiveDeadline,
   fmtCountdown, toLocalInput, fromLocalInput, joinCode, JOIN_CODE_RE, totalMarks,
   parseTopics, assignTopicIds, ownTopicAllowed,
 } from "./common.js";
 import { createGuard } from "./guard.js";
+import { otherEditor, sectionUpdate, confirmedSnapshot } from "./submission.js";
 
 const results = [];
 function check(name, fn) {
@@ -109,7 +110,30 @@ check("an invalid declaration is ignored", () => {
 });
 check("suggested factor: equal share is 1, clamped at the ends", () =>
   eq([suggestedFactor(25, null, 4), suggestedFactor(50, null, 4), suggestedFactor(0, null, 4),
-    suggestedFactor(null, 20, 4), suggestedFactor(null, null, 4)], [1, 1.2, 0.5, 0.8, 1]));
+    suggestedFactor(null, 20, 4), suggestedFactor(null, null, 4)], [1, 1.2, 0.5, 1, 1]));
+
+check("missing evidence never halves marks or rewards a last editor", () => {
+  const members = ["A", "B", "C"];
+  const peers = peerSummary({}, members);
+  const words = authorshipShares({ A: 100 }, members);
+  return eq(members.map(m => suggestedFactor(peers[m].share, words[m], 3)), [1, 1, 1]);
+});
+check("new factors are neutral and saved grading decisions survive", () =>
+  eq([initialFactor(), initialFactor({ factor: 0 }), initialFactor({ factor: 1.1 })], [1, 0, 1.1]));
+
+// ---- Submission ----
+check("a final answer and submitted status share one update", () => {
+  const doc = { status: "draft", confirmed: true, locks: { q: { sap: "A", dev: "tab" } } };
+  const patch = sectionUpdate(doc, [{ qid: "q", dirty: true, html: "last", words: 1 }],
+    { sap: "A", device: "tab", submit: true, timestamp: 10, now: 10 });
+  return eq([patch["answers.q"], patch.status, patch.submittedAt, patch.locks], ["last", "submitted", 10, {}]);
+});
+check("a second tab is an active editor even for the same SAP ID", () =>
+  !!otherEditor({ locks: { q: { sap: "A", dev: "tab2", at: 1 } } }, "A", "tab1", 100));
+check("pending and cached snapshots cannot confirm a submission", () =>
+  !confirmedSnapshot({ metadata: { hasPendingWrites: true } })
+  && !confirmedSnapshot({ metadata: { fromCache: true } })
+  && confirmedSnapshot({ metadata: { hasPendingWrites: false, fromCache: false } }));
 
 // ---- Links ----
 check("Drive and GitHub links are accepted", () =>

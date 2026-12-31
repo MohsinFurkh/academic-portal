@@ -1,16 +1,16 @@
 // ---------------------------------------------------------------------------
 // Firebase configuration
 // ---------------------------------------------------------------------------
-// SETUP (one time — see quiz/README.md for the full walk-through)
+// SETUP for descriptive tests and assignments (see exam/README.md)
 // 1. https://console.firebase.google.com -> your project
 // 2. Build -> Firestore Database (production mode)
 // 3. Build -> Authentication -> Sign-in method:
-//        enable "Anonymous"        (students)
-//        enable "Email/Password"   (faculty)
+//        enable "Anonymous"        (descriptive test students)
+//        enable "Email/Password"   (faculty and assignment students)
 //    then Authentication -> Users -> "Add user" -> create YOUR faculty account.
 // 4. Put that faculty email in ADMIN_EMAILS below *and* in the Firestore rules
-//    (README.md). The rules are the real security; this list only controls the UI.
-// 5. Firestore -> Rules -> paste the rules from README.md -> Publish.
+//    (../firestore.rules). Firestore rules enforce access. This list controls the UI.
+// 5. Firestore -> Rules -> paste all of ../firestore.rules -> Publish.
 // ---------------------------------------------------------------------------
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";

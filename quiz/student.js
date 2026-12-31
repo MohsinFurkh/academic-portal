@@ -1,806 +1,516 @@
-import { db, ensureAuth } from "./firebase-config.js";
-import {
-  collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc,
-  increment, arrayUnion, serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import {
-  shuffle, safeId, fmtTime, displayOptions, readingSeconds, extraMinutes, attemptMinutes,
-} from "./common.js";
+import { api } from "./api.js";
+import { bindResponseControls, displayOptions, fmtTime } from "./common.js";
 import { createProctor, goFullscreen, exitFullscreen } from "./proctor.js";
 
-// ---------------------------------------------------------------------------
-// Student quiz runner
-//   * correct answers are NEVER sent to this page — grading happens in admin
-//   * full-screen enforced, violations counted, auto-submit at the limit
-//   * all timing is derived from the Firestore server clock, not the device
-// ---------------------------------------------------------------------------
-
 const $ = (id) => document.getElementById(id);
-const views = {
-  login: $("loginView"), ready: $("readyView"),
-  quiz: $("quizView"), result: $("resultView"), rescue: $("rescueView"),
-};
-function show(name) {
-  Object.entries(views).forEach(([k, el]) => el.classList.toggle("hidden", k !== name));
+const pendingKey = "classroomQuiz.pending";
+let quiz, attempt, serverOffset, lastContact;
+let disconnected = false;
+const CONTACT_LIMIT_MS = 30000;
+let gateTimer, clockTimer, heartbeat, saveTimer, proctor;
+
+// The server decides when to admit, accept answers and close an attempt. The
+// monotonic clock is just for displaying the countdown between responses.
+const remaining = (until) => Math.max(0, Math.ceil((until - serverOffset - performance.now()) / 1000));
+function sync(state) {
+  lastContact = performance.now();
+  serverOffset = state.now - lastContact;
+  attempt = state.attempt;
 }
-function msg(el, text, kind = "err") {
-  el.innerHTML = text ? `<div class="notice ${kind}">${text}</div>` : "";
-}
 
-// ---- State ----
-let quizzes = [];
-let quiz = null;
-let attemptRef = null;
-let attemptId = null;
-let uid = null;
-let answers = {};
-let order = [];
-let violations = 0;
-let maxViolations = 3;
-let timerHandle = null;
-let heartbeatHandle = null;
-let deadlineAt = 0;        // in SERVER time
-let clockOffset = 0;       // serverNow - Date.now()
-let grantedExtra = 0;      // extra minutes added by faculty after a disconnection
-let submitting = false;
-let finished = false;
-let saveTimer = null;
-let paused = false;        // proctor overlay is up
-let pendingWrites = 0;
-
-const LS_KEY = "quizAttempt_v2";
-const now = () => Date.now() + clockOffset;   // server-aligned clock
-
-// ---- Boot ----
-init();
-async function init() {
-  const user = await ensureAuth();
-  uid = user ? user.uid : null;
-  await loadQuizzes();
-  $("startBtn").addEventListener("click", onContinue);
-  $("beginBtn").addEventListener("click", onBegin);
-  $("agree").addEventListener("change", syncBeginBtn);
-  $("submitBtn").addEventListener("click", () => confirmSubmit("manual"));
-  $("submitBtn2").addEventListener("click", () => confirmSubmit("manual"));
-  $("resumeBtn").addEventListener("click", resumeFromViolation);
-  $("retryBtn").addEventListener("click", () => doSubmit(lastSubmitReason, true));
-  $("downloadBtn").addEventListener("click", () => downloadReceipt(true));
-  $("backupBtn").addEventListener("click", downloadBackup);
-  $("backupBtn2").addEventListener("click", downloadBackup);
-
-  if (!document.documentElement.requestFullscreen) {
-    $("fsWarn").innerHTML =
-      "⚠ This browser does not support full screen. Please switch to Chrome, Edge or Firefox on a laptop.";
+function show(view) {
+  for (const section of $("mainWrap").children) {
+    section.classList.toggle("hidden", section.id !== view + "View");
   }
+}
+
+function warn(id, message) {
+  $(id).textContent = message;
+  $(id).classList.toggle("hidden", !message);
 }
 
 async function loadQuizzes() {
-  const sel = $("quizSelect");
+  $("startBtn").disabled = $("refreshBtn").disabled = true;
   try {
-    const q = query(collection(db, "quizzes"), where("active", "==", true));
-    const snap = await getDocs(q);
-    quizzes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    if (quizzes.length === 0) {
-      sel.innerHTML = `<option value="">No active quizzes right now</option>`;
-      return;
-    }
-    sel.innerHTML = quizzes
-      .map((z) => `<option value="${z.id}">${escapeHtml(z.title)} (${z.durationMinutes} min)</option>`)
-      .join("");
-  } catch (e) {
-    console.error(e);
-    sel.innerHTML = `<option value="">Could not load quizzes</option>`;
-    msg($("loginMsg"), "Could not reach the quiz server. Check your connection.", "err");
-  }
-}
-
-// ---- Step 1 -> 2 ----
-async function onContinue() {
-  const name = $("name").value.trim();
-  const sapId = $("sapId").value.trim();
-  const quizId = $("quizSelect").value;
-  if (!name) return msg($("loginMsg"), "Please enter your name.");
-  if (!sapId) return msg($("loginMsg"), "Please enter your SAP ID.");
-  if (!quizId) return msg($("loginMsg"), "Please select a quiz.");
-  if (!uid) return msg($("loginMsg"), "Could not sign in to the quiz server. Reload the page.");
-  msg($("loginMsg"), "");
-
-  $("startBtn").disabled = true;
-  try {
-    const zdoc = await getDoc(doc(db, "quizzes", quizId));
-    if (!zdoc.exists()) throw new Error("Quiz not found");
-    quiz = { id: quizId, ...zdoc.data() };
-    maxViolations = Math.max(1, quiz.maxViolations || 3);
-    $("ruleMax").textContent = maxViolations;
-    $("switchMax").textContent = maxViolations;
-    $("proctorMax").textContent = maxViolations;
-
-    attemptId = `${quizId}__${safeId(sapId)}`;
-    attemptRef = doc(db, "attempts", attemptId);
-
-    let existing = null;
-    try {
-      const snap = await getDoc(attemptRef);
-      existing = snap.exists() ? snap.data() : null;
-    } catch (e) {
-      console.warn("attempt read failed:", e.code, e.message);
-      $("startBtn").disabled = false;
-      if (e.code === "permission-denied") {
-        // With the published rules, a non-existent attempt reads back cleanly,
-        // so a denial here means the document exists and belongs to another
-        // browser session.
-        return msg($("loginMsg"),
-          "This SAP ID already has an attempt started on another device or browser. " +
-          "If that was you and the other device is gone, ask your instructor to press " +
-          "<b>Allow resume</b> on the dashboard, then try again. If it was not you, " +
-          "tell your instructor now.", "warn");
-      }
-      return msg($("loginMsg"),
-        "Could not reach the quiz server (" + escapeHtml(e.code || "network error") +
-        "). Check your connection and try again.", "err");
-    }
-
-    if (existing && existing.status === "submitted") {
-      $("startBtn").disabled = false;
-      return msg($("loginMsg"),
-        "You have already submitted this quiz. You cannot take it again.", "warn");
-    }
-
-    $("whoami").textContent = `${name} · ${sapId}`;
-    window.__student = { name, sapId };
-
-    if (existing && existing.status === "in-progress") {
-      await resumeAttempt(existing);
-    } else {
-      showReady();
-    }
-  } catch (e) {
-    console.error(e);
-    msg($("loginMsg"), "Something went wrong starting the quiz. Please try again.");
+    const { quizzes } = await api("/api/quizzes");
+    const select = $("quizSelect");
+    const previous = select.value;
+    select.replaceChildren(...quizzes.map(q =>
+      new Option(q.title + " · " + q.id.slice(-6) + (q.entryLocked ? " · Entry locked" : ""), q.id)));
+    if (!quizzes.length) select.add(new Option("No quizzes are open", ""));
+    if (quizzes.some(q => q.id === previous)) select.value = previous;
+    $("startBtn").disabled = !quizzes.length;
+    warn("loginMsg", "");
+    show("login");
+  } catch {
+    $("serverMsg").textContent = "Could not reach the classroom quiz server. Check the address and connection.";
+    show("server");
   } finally {
-    $("startBtn").disabled = false;
+    $("refreshBtn").disabled = false;
   }
 }
 
-function showReady() {
-  $("readyTitle").textContent = quiz.title;
-  $("readyMeta").textContent =
-    `${(quiz.questions || []).length} questions · ${quiz.durationMinutes} minutes · ` +
-    `${quiz.marksPerQuestion} mark(s) each` +
-    (quiz.negativeMarks ? ` · −${quiz.negativeMarks} for a wrong answer` : "");
-  const instr = quiz.instructions || "";
-  $("readyInstructions").style.display = instr ? "block" : "none";
-  $("readyInstructions").textContent = instr;
-  show("ready");
-  startReadingGate(readingSeconds(quiz));
+async function init() {
+  // The local service only serves the student entry point at its root.
+  // Never request an API from the static portal's origin.
+  if (!["/", "/index.html"].includes(location.pathname) || location.hostname.endsWith(".github.io")) return;
+  if (location.protocol !== "https:" && !["127.0.0.1", "localhost"].includes(location.hostname)) return;
+  $("portalLink").classList.add("hidden");
+  $("joinSteps").classList.add("hidden");
+  $("retryConnection").classList.remove("hidden");
+  try {
+    ready(await api("/api/state"));
+  } catch (err) {
+    if (err.status === 401) return loadQuizzes();
+    $("serverMsg").textContent = "Could not restore a quiz session here. Check the address and connection.";
+    show("server");
+  }
 }
 
-// ---- Compulsory reading time before the quiz can be started ----
-let readHandle = null;
-let readingUnlocked = false;
+async function join(event) {
+  event.preventDefault();
+  $("startBtn").disabled = $("refreshBtn").disabled = true;
+  warn("loginMsg", "");
+  try {
+    ready(await api("/api/join", {
+      quizId: $("quizSelect").value,
+      name: $("name").value.trim(),
+      sapId: $("sapId").value.trim(),
+      code: $("code").value.trim().toUpperCase(),
+    }));
+  } catch (err) {
+    // A lost response can still have set the cookie and spent the slip.
+    const state = await api("/api/state").catch(() => null);
+    if (state) ready(state);
+    else warn("loginMsg", err.message + " If your code was already used, ask your instructor for a replacement.");
+  } finally {
+    $("code").value = "";
+    $("startBtn").disabled = $("refreshBtn").disabled = false;
+  }
+}
 
-function startReadingGate(total) {
-  clearInterval(readHandle);
-  readingUnlocked = total <= 0;
+function ready(state) {
+  sync(state);
+  quiz = state.quiz;
+  $("whoami").textContent = attempt.name + " · " + attempt.sapId;
+  if (attempt.status === "submitted") return result();
 
-  $("agree").checked = false;
-  $("agree").disabled = !readingUnlocked;
+  const resuming = attempt.status === "in-progress";
+  $("readyTitle").textContent = quiz.title;
+  $("readyMeta").textContent = [
+    quiz.totalQuestions + " questions", quiz.durationMinutes + " minutes",
+    quiz.marksPerQuestion + " mark(s) each",
+  ].join(" · ");
+  $("scoringRules").textContent = "For “select all that apply”, choose every correct option and no others. " +
+    (quiz.negativeMarks ? `Wrong or partial answers lose ${quiz.negativeMarks} mark(s). `
+      : "Wrong or partial answers score zero. ") +
+    "Blanks score zero. Use Clear response to leave a question blank.";
+  $("readyInstructions").textContent = quiz.instructions;
+  $("readyInstructions").classList.toggle("hidden", !quiz.instructions);
+  for (const id of ["ruleMax", "switchMax", "proctorMax"]) $(id).textContent = quiz.maxViolations;
+  $("agreement").classList.toggle("hidden", resuming);
+  $("agree").checked = resuming;
+  $("agree").disabled = !resuming;
+  $("beginBtn").textContent = resuming ? "Resume in full screen" : "Start quiz in full screen";
+  $("readGate").classList.toggle("hidden", !resuming && !quiz.readingMinutes);
+  if (resuming) {
+    $("gateLabel").textContent = "Quiz time remaining";
+    $("readGateNote").textContent = "Your clock is running. Resume with the answers already saved.";
+  }
+  show("ready");
+  clearInterval(gateTimer);
+  gateTimer = setInterval(updateGate, 500);
+  updateGate();
+}
+
+function updateGate() {
+  const resuming = attempt.status === "in-progress";
+  const left = remaining(resuming ? attempt.deadline : attempt.readyAt);
+  $("readTimer").textContent = fmtTime(left);
+  if (resuming && !left) {
+    clearInterval(gateTimer);
+    return init();
+  }
+  if (!resuming && !left) {
+    clearInterval(gateTimer);
+    $("readGate").classList.add("unlocked");
+    $("readGateNote").textContent = "Tick the box below to start.";
+    $("agree").disabled = false;
+  }
+  $("beginBtn").disabled = !$("agree").checked;
+}
+
+async function begin() {
+  clearInterval(gateTimer);
   $("beginBtn").disabled = true;
-
-  const gate = $("readGate");
-  if (readingUnlocked) {           // readingMinutes: 0 — no gate at all
-    gate.classList.add("hidden");
-    syncBeginBtn();
+  warn("fsWarn", "");
+  if (!await goFullscreen()) {
+    warn("fsWarn", "Full screen is required. Allow it in your browser, then try again.");
+    $("beginBtn").disabled = false;
+    if (attempt.status === "in-progress") gateTimer = setInterval(updateGate, 500);
     return;
   }
-
-  gate.classList.remove("hidden", "unlocked");
-  let left = total;
-  $("readTimer").textContent = fmtTime(left);
-  readHandle = setInterval(() => {
-    left -= 1;
-    $("readTimer").textContent = fmtTime(Math.max(0, left));
-    if (left <= 0) {
-      clearInterval(readHandle);
-      readHandle = null;
-      unlockReading();
-    }
-  }, 1000);
-}
-
-function unlockReading() {
-  readingUnlocked = true;
-  $("agree").disabled = false;
-  $("readGate").classList.add("unlocked");
-  $("readTimer").textContent = "00:00";
-  $("readGateNote").innerHTML =
-    "Reading time is over. Tick the box below, then start the quiz when you are ready.";
-  syncBeginBtn();
-}
-
-// The Start button needs BOTH the reading time to have elapsed and the
-// declaration to be ticked.
-function syncBeginBtn() {
-  $("beginBtn").disabled = !(readingUnlocked && $("agree").checked);
-}
-
-// ---- Step 2 -> 3 : fresh start ----
-async function onBegin() {
-  if (!readingUnlocked) return;      // defence in depth: gate not yet passed
-  clearInterval(readHandle);
-  readHandle = null;
-  $("beginBtn").disabled = true;
-  const qs = quiz.questions || [];
-  order = (quiz.shuffle ? shuffle(qs) : qs).map((q) => q.id);
-  answers = {};
-  violations = 0;
-
-  // Full screen must be requested inside this click (browser requirement).
-  await goFullscreen();
-
   try {
-    await setDoc(attemptRef, {
-      uid,
-      quizId: quiz.id,
-      quizTitle: quiz.title,
-      name: window.__student.name,
-      sapId: window.__student.sapId,
-      status: "in-progress",
-      startedAt: serverTimestamp(),
-      submittedAt: null,
-      lastSeenAt: serverTimestamp(),
-      durationMinutes: quiz.durationMinutes,
-      violations: 0,
-      violationLog: [],
-      answers: {},
-      order,
-      score: null,
-      graded: false,
-      maxScore: qs.length * (quiz.marksPerQuestion || 1),
-      totalQuestions: qs.length,
-      autoSubmitted: false,
-      submitReason: null,
-      userAgent: navigator.userAgent.slice(0, 300),
-    });
-  } catch (e) {
-    console.error(e);
+    const state = await api("/api/start", { attemptId: attempt._id });
+    sync(state);
+    quiz = state.quiz;
+    if (attempt.status === "submitted") return result();
+    enterQuiz();
+  } catch (err) {
     exitFullscreen();
+    if (err.status === 401 || err.status === 409) return conflict(err.status);
+    warn("fsWarn", err.message + " Try again. If the quiz already started, its timer is still running.");
     $("beginBtn").disabled = false;
-    return msg($("loginMsg"),
-      "Your SAP ID is not on the list for this quiz, or the server refused the attempt. " +
-      "Please check the ID with your instructor.", "err");
-  }
-
-  // Read the server's own timestamp back, so the countdown cannot be extended
-  // by changing the device clock.
-  const fresh = await getDoc(attemptRef);
-  const startedMs = toMillis(fresh.data().startedAt) || Date.now();
-  clockOffset = startedMs - Date.now();
-  deadlineAt = startedMs + attemptMinutes(quiz, fresh.data()) * 60 * 1000;
-
-  persistLocal();
-  enterQuiz();
-}
-
-// ---- Resume an interrupted attempt ----
-async function resumeAttempt(data) {
-  answers = data.answers || {};
-  violations = data.violations || 0;
-  order = (data.order && data.order.length)
-    ? data.order
-    : (quiz.questions || []).map((q) => q.id);
-
-  // Faculty pressed "Allow resume" on the dashboard: the attempt may be picked
-  // up on a device other than the one that started it. Claiming it ties the
-  // attempt to THIS browser and consumes the grant, so nobody can walk in
-  // behind the student on the same SAP ID.
-  if (data.resumeAllowed && data.uid !== uid) {
-    try {
-      await updateDoc(attemptRef, { uid, resumeAllowed: false, lastSeenAt: serverTimestamp() });
-    } catch (e) {
-      console.warn("resume claim failed", e);
-      return msg($("loginMsg"),
-        "The server would not hand this attempt over to this device. Ask your " +
-        "instructor to press <b>Allow resume</b> again, then reload this page.", "err");
-    }
-  }
-
-  // Fall back to what we just read, then let the clock sync refine it — that
-  // way a resume still works when the network is too poor to sync.
-  const startedMs = toMillis(data.startedAt) || (now() - 1000);
-  deadlineAt = startedMs + attemptMinutes(quiz, data) * 60 * 1000;
-  await syncClock();
-  if (finished) return;            // faculty closed the attempt while we synced
-
-  await goFullscreen();
-  persistLocal();
-  enterQuiz();
-
-  if (violations > 0) {
-    msg($("loginMsg"), "");
+    if (attempt.status === "in-progress") gateTimer = setInterval(updateGate, 500);
   }
 }
 
-// Writes a server timestamp and reads it back to align the local clock. The
-// same read picks up extra time granted from the dashboard while the quiz is
-// running, so the student does not have to reload to receive it.
-async function syncClock() {
+// Only the unconfirmed work for this tab is mirrored. No tickets, names,
+// questions or authentication tokens go into browser storage.
+let answers, events = [], submitting = false, stopped = false;
+let outbox = null, busy = false, retryDelay = 0;
+
+function clearPending() {
+  try { sessionStorage.removeItem(pendingKey); } catch { /* Storage may be disabled. */ }
+}
+
+function pending() {
   try {
-    await updateDoc(attemptRef, { lastSeenAt: serverTimestamp() });
-    const snap = await getDoc(attemptRef);
-    const data = snap.data() || {};
-    const serverNow = toMillis(data.lastSeenAt);
-    if (serverNow) clockOffset = serverNow - Date.now();
-    if (data.status === "submitted" && !finished && !submitting) return endByFaculty();
-    applyGrantedTime(data);
-  } catch (e) {
-    console.warn("clock sync failed", e);
-  }
+    const p = JSON.parse(sessionStorage.getItem(pendingKey));
+    if (p?.id === attempt._id && p.generation === attempt.generation) return p;
+  } catch { /* Fall back to the last server save. */ }
+  return null;
 }
 
-// Faculty pressed "Force submit" on the dashboard while this browser was still
-// open. Close the paper here too, rather than letting the student keep
-// answering into a document the rules will no longer accept.
-function endByFaculty() {
-  finished = true;
-  clearInterval(timerHandle);
-  clearInterval(heartbeatHandle);
-  clearTimeout(saveTimer);
-  disableProctoring();
-  exitFullscreen();
-  $("proctorOverlay").classList.add("hidden");
-  localStorage.removeItem(LS_KEY);
-  const answered = order.filter((qid) => (answers[qid] || []).length > 0).length;
-  $("resultTitle").textContent = "Attempt closed";
-  $("resultMeta").textContent =
-    "Your instructor closed this attempt. The answers already saved on the server were kept.";
-  $("rAnswered").textContent = `${answered} / ${order.length}`;
-  $("rSwitches").textContent = violations;
-  $("rReceipt").textContent = receiptCode();
-  show("result");
+function persist() {
+  if (!outbox && !hasChanges()) return clearPending();
+  try {
+    sessionStorage.setItem(pendingKey, JSON.stringify({
+      id: attempt._id, generation: attempt.generation, revision: attempt.revision,
+      answers, events, submitting, outbox,
+    }));
+  } catch { /* Continue saving to the server if storage is full or disabled. */ }
 }
 
-// Extra minutes are added to the ORIGINAL start time, so a grant is worth the
-// same whether it arrives now or after a reload — and the timer still cannot be
-// stretched from the student's side.
-function applyGrantedTime(data) {
-  const startedMs = toMillis(data.startedAt);
-  if (!startedMs) return;
-  deadlineAt = startedMs + attemptMinutes(quiz, data) * 60 * 1000;
-
-  const granted = extraMinutes(data);
-  if (granted === grantedExtra) return;
-  grantedExtra = granted;
-  const chip = $("extraChip");
-  chip.classList.toggle("hidden", granted === 0);
-  chip.textContent = granted ? `+${granted} min granted` : "";
-}
-
-function toMillis(ts) {
-  if (!ts) return 0;
-  if (typeof ts === "number") return ts;
-  if (typeof ts.toMillis === "function") return ts.toMillis();
-  if (ts.seconds) return ts.seconds * 1000;
-  return 0;
-}
-
-// ---- Enter quiz ----
 function enterQuiz() {
+  const p = pending();
+  answers = attempt.answers;
+  if (p) {
+    // A save may have committed just before a refresh. Match its receipt
+    // before replaying anything, including proctor events.
+    const committed = p.outbox && p.outbox.requestId === attempt.lastRequestId;
+    if (p.revision !== attempt.revision && !committed) return conflict(409);
+    answers = p.answers;
+    events = committed ? p.events.slice(p.outbox.events.length) : p.events;
+    outbox = committed ? null : p.outbox;
+    submitting = p.submitting;
+    persist();
+  }
+  if (submitting || !remaining(attempt.deadline)) return submit();
+
   $("quizViewTitle").textContent = quiz.title;
-  $("switchCount").textContent = violations;
+  $("extraChip").classList.toggle("hidden", !attempt.extraMinutes);
+  $("extraChip").textContent = "+" + attempt.extraMinutes + " min granted";
   renderQuestions();
-  addWatermark();
-  enableProctoring();
-  startTimer();
-  startHeartbeat();
   show("quiz");
-  if (now() >= deadlineAt) confirmSubmit("time", true);
+  enableProctor();
+  clockTimer = setInterval(tick, 500);
+  heartbeat = setInterval(() => { if (!busy && !retryDelay) save(); }, 15000);
+  tick();
+  if (outbox || hasChanges()) scheduleSave();
+  else paintSave();
 }
 
-// ---- Render ----
 function renderQuestions() {
-  const byId = Object.fromEntries((quiz.questions || []).map((q) => [q.id, q]));
-  const container = $("questions");
-  container.innerHTML = order.map((qid, i) => {
-    const q = byId[qid];
-    if (!q) return "";
-    const type = q.multi ? "checkbox" : "radio";
-    // Options are ordered differently for every student (deterministically, so a
-    // refresh keeps the same layout). The value submitted is the ORIGINAL key,
-    // so grading is unaffected — only what the student sees changes.
-    const opts = displayOptions(q, attemptId).map((o) => {
-      const checked = (answers[qid] || []).includes(o.key);
-      return `
-        <label class="opt ${checked ? "checked" : ""}" data-qid="${qid}" data-key="${escapeHtml(o.key)}">
-          <input type="${type}" name="q_${qid}" value="${escapeHtml(o.key)}" ${checked ? "checked" : ""} />
-          <span><span class="key">${escapeHtml(o.label)}.</span> ${escapeHtml(o.text)}</span>
-        </label>`;
-    }).join("");
-    return `
-      <div class="card q-block" id="qc_${qid}">
-        <div class="q-num">QUESTION ${i + 1} OF ${order.length}${q.multi ? " · select all that apply" : ""}</div>
-        <div class="q-text">${escapeHtml(q.question)}</div>
-        ${opts}
-      </div>`;
-  }).join("");
+  const byId = new Map(quiz.questions.map(q => [q.id, q]));
+  $("questions").replaceChildren();
+  $("dots").replaceChildren();
+  attempt.order.forEach((qid, i) => {
+    const q = byId.get(qid);
+    const card = document.createElement("div");
+    card.className = "card q-block";
+    const number = document.createElement("div");
+    number.className = "q-num";
+    number.textContent = "QUESTION " + (i + 1) + " OF " + attempt.order.length +
+      (q.multi ? " · select all that apply" : "");
+    const text = document.createElement("div");
+    text.className = "q-text";
+    text.id = "question-" + i;
+    text.textContent = q.question;
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-labelledby", text.id);
+    card.append(number, text);
 
-  container.querySelectorAll(".opt").forEach((el) => {
-    el.addEventListener("click", () => setTimeout(() => onAnswerChange(el.dataset.qid), 0));
-  });
-  renderDots();
-}
+    const dot = document.createElement("button");
+    dot.className = "dot";
+    dot.textContent = i + 1;
+    dot.onclick = () => card.scrollIntoView({ behavior: "smooth", block: "center" });
+    $("dots").append(dot);
 
-function onAnswerChange(qid) {
-  const inputs = document.querySelectorAll(`input[name="q_${qid}"]`);
-  const sel = [];
-  inputs.forEach((inp) => { if (inp.checked) sel.push(inp.value); });
-  answers[qid] = sel;
-  document.querySelectorAll(`#qc_${qid} .opt`).forEach((el) => {
-    el.classList.toggle("checked", sel.includes(el.dataset.key));
-  });
-  renderDots();
-  persistLocal();
-  scheduleSave();
-}
-
-function renderDots() {
-  $("dots").innerHTML = order.map((qid, i) => {
-    const answered = (answers[qid] || []).length > 0;
-    return `<button class="dot ${answered ? "answered" : ""}" data-qid="${qid}">${i + 1}</button>`;
-  }).join("");
-  $("dots").querySelectorAll(".dot").forEach((d) => {
-    d.addEventListener("click", () => {
-      document.getElementById(`qc_${d.dataset.qid}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    for (const option of displayOptions(q, attempt._id)) {
+      const label = document.createElement("label");
+      label.className = "opt";
+      const input = document.createElement("input");
+      input.type = q.multi ? "checkbox" : "radio";
+      input.name = "q_" + i;
+      input.value = option.key;
+      input.checked = !!answers[qid]?.includes(option.key);
+      const caption = document.createElement("span");
+      const letter = document.createElement("span");
+      letter.className = "key";
+      letter.textContent = option.label + ". ";
+      caption.append(letter, option.text);
+      label.append(input, caption);
+      card.append(label);
+    }
+    bindResponseControls(card, dot, i + 1, (selection) => {
+      // Replace instead of mutating any snapshot currently on the wire.
+      answers = { ...answers, [qid]: selection };
+      scheduleSave();
     });
+    $("questions").append(card);
   });
 }
 
-// ---- Timer (server-aligned, never pauses) ----
-function startTimer() {
-  updateTimer();
-  timerHandle = setInterval(updateTimer, 1000);
-}
-function updateTimer() {
-  const remain = Math.round((deadlineAt - now()) / 1000);
-  const t = $("timer");
-  t.textContent = fmtTime(remain);
-  t.classList.toggle("low", remain <= 60);
-  $("proctorTimer").textContent = fmtTime(remain);
-  if (remain <= 0) {
-    clearInterval(timerHandle);
-    confirmSubmit("time", true);
+function tick() {
+  const left = remaining(attempt.deadline);
+  $("timer").textContent = $("proctorTimer").textContent = fmtTime(left);
+  $("timer").classList.toggle("low", left <= 60);
+  if (!left) return submit();
+  // Give brief Wi-Fi glitches time to recover. Beyond two heartbeats the
+  // ordinary UI is unavailable until the server confirms a save again.
+  if (!disconnected && performance.now() - lastContact >= CONTACT_LIMIT_MS) {
+    disconnected = true;
+    $("resumeBtn").disabled = true;
+    cover("Classroom connection lost. Stay on this page and tell your instructor. Reconnecting…");
   }
 }
 
-// Periodic save + presence + clock re-sync (also caps data loss at ~20 s).
-function startHeartbeat() {
-  heartbeatHandle = setInterval(async () => {
-    if (finished) return;
-    await safeUpdate({ answers, lastSeenAt: serverTimestamp() });
-    if (Math.random() < 0.34) await syncClock();
-  }, 20000);
-}
-
-// ---------------------------------------------------------------------------
-// Proctoring
-// ---------------------------------------------------------------------------
-let proctor = null;
-let focusHandlers = [];
-// Set when a grace window absorbed a full-screen exit. Full screen can only be
-// re-entered from a user gesture, so the student is asked for one click.
-let needsFullscreen = false;
-
-function enableProctoring() {
-  proctor = createProctor({
-    maxViolations,
-    onViolation: (count, kind, remaining) => {
-      violations = count;
-      recordViolation(kind);
-      showOverlay(
-        "Assessment paused",
-        `You left the quiz window (${escapeHtml(kind)}). This is violation ${count} of ` +
-        `${maxViolations}. ${remaining} remaining — on the last one your quiz is ` +
-        `submitted automatically.`,
-        true
-      );
-    },
-    onLimit: (count, kind) => {
-      violations = count;
-      recordViolation(kind);
-      showOverlay(
-        "Attempt ended",
-        `That was violation ${count} of ${maxViolations}. Your quiz is being submitted automatically.`,
-        false
-      );
-      confirmSubmit("proctoring", true);
-    },
-    // A focus loss the page caused (Submit confirmation, backup download).
-    // It costs nothing; the student is only asked to go back into full screen.
-    onGrace: () => { needsFullscreen = true; },
-  });
-  proctor.count = violations;   // resumed attempts keep their history
-  proctor.attach();
-
-  // Hide the paper the instant focus is lost, so a screenshot taken while
-  // switching away captures nothing useful.
-  addFocusHandler(window, "blur", () => document.body.classList.add("screen-hidden"));
-  addFocusHandler(window, "focus", () => {
-    if (!paused) document.body.classList.remove("screen-hidden");
-    if (needsFullscreen) checkFullscreen();
-  });
-  addFocusHandler(window, "beforeunload", beforeUnload);
-}
-
-function addFocusHandler(target, evt, fn) {
-  target.addEventListener(evt, fn);
-  focusHandlers.push([target, evt, fn]);
-}
-
-function disableProctoring() {
-  proctor?.detach();
-  focusHandlers.forEach(([t, e, f]) => t.removeEventListener(e, f));
-  focusHandlers = [];
-  document.body.classList.remove("screen-hidden");
-  document.querySelector(".wm")?.remove();
-}
-
-function beforeUnload(e) {
-  if (submitting || finished) return;
-  e.preventDefault();
-  e.returnValue = "";
-}
-
-// Push a violation to Firestore and the local mirror.
-function recordViolation(kind) {
-  $("switchCount").textContent = violations;
-  persistLocal();
-  safeUpdate({
-    violations: increment(1),
-    violationLog: arrayUnion({ at: Date.now(), kind }),
-    answers,
-    lastSeenAt: serverTimestamp(),
-  });
-}
-
-function showOverlay(title, body, canResume) {
-  paused = true;
-  document.body.classList.add("screen-hidden");
-  $("proctorTitle").textContent = title;
-  $("proctorBody").innerHTML = body;
-  $("proctorCount").textContent = violations;
-  $("resumeBtn").classList.toggle("hidden", !canResume);
-  $("proctorOverlay").classList.remove("hidden");
-}
-
-async function resumeFromViolation() {
-  await goFullscreen();
-  paused = false;
-  $("proctorOverlay").classList.add("hidden");
-  document.body.classList.remove("screen-hidden");
-}
-
-// After a dialog that dropped full screen, offer one click to go back in. This
-// is not a violation — but the quiz must not carry on outside full screen.
-function checkFullscreen() {
-  needsFullscreen = false;
-  if (finished || submitting || document.fullscreenElement) return;
-  showOverlay(
-    "Return to full screen",
-    "The dialog you just used closed full screen. This was <b>not</b> counted as a " +
-    "violation — click below to carry on with your quiz.",
-    true);
-}
-
-function addWatermark() {
-  if (document.querySelector(".wm")) return;
+function enableProctor() {
   const wm = document.createElement("div");
   wm.className = "wm";
-  wm.textContent = `${window.__student.sapId} · ${window.__student.name}`;
-  document.body.appendChild(wm);
-}
+  wm.textContent = attempt.sapId + " · " + attempt.name;
+  document.body.append(wm);
 
-// ---------------------------------------------------------------------------
-// Persistence — retrying writes, local mirror, offline tolerance
-// ---------------------------------------------------------------------------
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => safeUpdate({ answers, lastSeenAt: serverTimestamp() }), 800);
-}
-
-async function safeUpdate(fields, attempts = 4) {
-  pendingWrites += 1;
-  paintNet();
-  for (let i = 0; i < attempts; i++) {
-    try {
-      await updateDoc(attemptRef, fields);
-      pendingWrites -= 1;
-      paintNet(true);
-      return true;
-    } catch (e) {
-      if (i === attempts - 1) {
-        console.warn("write failed", e);
-        pendingWrites -= 1;
-        paintNet();
-        return false;
-      }
-      await sleep(600 * Math.pow(2, i));
-    }
-  }
-  return false;
-}
-
-function paintNet(justSaved) {
-  $("netChip").classList.toggle("hidden", pendingWrites === 0);
-  if (justSaved) {
-    const chip = $("savedChip");
-    chip.classList.add("flash");
-    setTimeout(() => chip.classList.remove("flash"), 700);
-  }
-}
-
-function persistLocal() {
-  try {
-    localStorage.setItem(LS_KEY, JSON.stringify({
-      attemptId, quizId: quiz?.id, quizTitle: quiz?.title,
-      name: window.__student?.name, sapId: window.__student?.sapId,
-      answers, order, violations, deadlineAt, savedAt: Date.now(),
-    }));
-  } catch (e) { /* storage full / disabled — non-fatal */ }
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// ---------------------------------------------------------------------------
-// Submission
-// ---------------------------------------------------------------------------
-let lastSubmitReason = "manual";
-
-function confirmSubmit(reason, auto = false) {
-  if (submitting || finished) return;
-  if (!auto) {
-    // window.confirm() is browser chrome: it blurs the page and can drop full
-    // screen. The student pressed our own Submit button, so grace it. The grace
-    // is NOT cleared when confirm() returns — the blur and full-screen exit are
-    // delivered after that; the proctor ends it shortly after focus is back.
-    proctor?.grace("submit confirmation", 60000);
-    const unanswered = order.filter((qid) => (answers[qid] || []).length === 0).length;
-    const note = unanswered ? `\n\nYou have ${unanswered} unanswered question(s).` : "";
-    if (!window.confirm(`Submit your quiz now? This cannot be undone.${note}`)) {
-      if (!document.fullscreenElement) needsFullscreen = true;
-      return;
-    }
-  }
-  doSubmit(reason);
-}
-
-// Backup copy during the quiz. Saving a file can open the browser's download
-// panel or a "Save as" window, both of which can take focus or full screen —
-// the student did what the page offered, so it is graced, not charged.
-function downloadBackup() {
-  if (submitting || finished) return;
-  proctor?.grace("answer backup download", 60000);
-  downloadReceipt(false);
-  // No dialog appeared (focus never left): close the grace now instead of
-  // leaving a minute of unmonitored time.
-  setTimeout(() => {
-    if (!document.hasFocus()) return;             // a Save window is open — focus ends it
-    proctor?.clearGrace();
-    if (!document.fullscreenElement) checkFullscreen();
-  }, 2000);
-}
-
-async function doSubmit(reason, isRetry = false) {
-  if (submitting) return;
-  submitting = true;
-  lastSubmitReason = reason;
-  // The student is done: stop watching before the network round trip, so the
-  // full-screen exit and focus changes around submitting are never counted.
-  disableProctoring();
-  clearInterval(timerHandle);
-  clearInterval(heartbeatHandle);
-  clearTimeout(saveTimer);
-  if (isRetry) $("retryBtn").disabled = true;
-
-  const payload = {
-    status: "submitted",
-    submittedAt: serverTimestamp(),
-    lastSeenAt: serverTimestamp(),
-    answers,
-    order,
-    violations,
-    autoSubmitted: reason !== "manual",
-    submitReason: reason,
+  const record = (count, kind, remaining) => {
+    events = [...events, kind];
+    $("switchCount").textContent = count;
+    if (count >= quiz.maxViolations) return submit();
+    cover("You left the quiz window (" + kind + "). " + remaining +
+      " more violation(s) will end the attempt.");
+    scheduleSave();
   };
+  proctor = createProctor({
+    maxViolations: quiz.maxViolations, now: () => performance.now(),
+    onViolation: record, onLimit: record,
+  });
+  proctor.count = attempt.violations + events.length;
+  $("switchCount").textContent = proctor.count;
+  proctor.attach();
+  // Even an exit within the debounce window must cover the paper.
+  document.addEventListener("fullscreenchange", checkFullscreen);
+  window.addEventListener("blur", checkFocus);
+  checkFullscreen();
+}
 
-  const ok = await safeUpdate(payload, 6);
-  if (!ok) {
-    submitting = false;
-    if (isRetry) $("retryBtn").disabled = false;
-    $("proctorOverlay").classList.add("hidden");
-    document.body.classList.remove("screen-hidden");
-    show("rescue");
-    return;
-  }
+function checkFocus() {
+  if (!$("mainWrap").inert) cover("Return to this window to continue your quiz.");
+}
 
-  finished = true;
-  disableProctoring();
-  exitFullscreen();
+function checkFullscreen() {
+  if (!document.fullscreenElement && !$("mainWrap").inert) cover("The quiz requires full screen.");
+}
+
+function cover(message) {
+  $("confirmDialog").close();
+  $("mainWrap").inert = true;
+  document.body.classList.add("screen-hidden");
+  $("proctorBody").textContent = message;
+  $("proctorCount").textContent = proctor.count;
+  $("proctorOverlay").classList.remove("hidden");
+  $("resumeBtn").focus();
+}
+
+function uncover() {
+  $("mainWrap").inert = false;
+  document.body.classList.remove("screen-hidden");
   $("proctorOverlay").classList.add("hidden");
-  localStorage.removeItem(LS_KEY);
+}
 
-  const answered = order.filter((qid) => (answers[qid] || []).length > 0).length;
-  $("resultMeta").textContent =
-    reason === "time" ? "Time expired — your answers were submitted automatically."
-      : reason === "proctoring" ? "Submitted automatically after repeated proctoring violations."
-        : "Your answers have been recorded.";
-  $("resultTitle").textContent = reason === "proctoring" ? "Attempt ended" : "Submitted ✅";
-  $("rAnswered").textContent = `${answered} / ${order.length}`;
-  $("rSwitches").textContent = violations;
-  $("rReceipt").textContent = receiptCode();
+function stopPaper() {
+  clearInterval(clockTimer);
+  clearInterval(heartbeat);
+  clearInterval(gateTimer);
+  clearTimeout(saveTimer);
+  proctor?.detach();
+  document.removeEventListener("fullscreenchange", checkFullscreen);
+  window.removeEventListener("blur", checkFocus);
+  $("confirmDialog").close();
+  uncover();
+  $("questions").replaceChildren();
+  $("dots").replaceChildren();
+  document.querySelector(".wm")?.remove();
+  $("netChip").classList.add("hidden");
+  exitFullscreen();
+}
+
+// Saves run serially. A retry always sends the exact original request ID and
+// revision. Later edits remain queued until that snapshot is acknowledged.
+function sameAnswers(a, b) {
+  const ids = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...ids].every(id => {
+    const left = a[id] || [], right = b[id] || [];
+    return left.length === right.length && left.every(k => right.includes(k));
+  });
+}
+
+function hasChanges() {
+  return submitting || events.length > 0 || !sameAnswers(answers, attempt.answers);
+}
+
+function paintSave() {
+  const saved = !outbox && !hasChanges();
+  const message = retryDelay ? "Save unconfirmed. Reconnecting…"
+    : saved ? "Saved on server" : "Saving…";
+  $("savedChip").textContent = $("proctorStatus").textContent = message;
+  $("savedChip").style.color = saved ? "var(--good)" : "var(--warn)";
+  $("netChip").classList.toggle("hidden", !retryDelay || submitting);
+  $("netChip").textContent = message;
+}
+
+function scheduleSave() {
+  persist();
+  paintSave();
+  if (busy || retryDelay) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 150);
+}
+
+async function save() {
+  if (busy || stopped) return;
+  clearTimeout(saveTimer);
+  busy = true;
+  $("retryBtn").disabled = true;
+  outbox ??= {
+    attemptId: attempt._id, revision: attempt.revision,
+    requestId: Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, "0")).join(""),
+    answers, events, submit: submitting,
+  };
+  persist();
+  try {
+    const state = await api("/api/save", outbox);
+    sync(state);
+    if (attempt.status === "submitted") return result();
+    if (disconnected) {
+      disconnected = false;
+      $("resumeBtn").disabled = false;
+      $("proctorBody").textContent = "Classroom connection restored. Return to the quiz to continue.";
+    }
+    events = events.slice(outbox.events.length);
+    outbox = null;
+    retryDelay = 0;
+    persist();
+  } catch (err) {
+    if (err.status >= 400 && err.status < 500 && err.status !== 429) return conflict(err.status);
+    retryDelay = Math.min(8000, retryDelay ? retryDelay * 2 : 1000);
+    if (submitting) $("rescueMessage").textContent =
+      "Submission is unconfirmed. Keep this tab open and tell your instructor. Retrying automatically.";
+  } finally {
+    busy = false;
+    $("retryBtn").disabled = false;
+  }
+  paintSave();
+  if (outbox || hasChanges()) saveTimer = setTimeout(save, retryDelay);
+}
+
+function confirmSubmission() {
+  const left = attempt.order.filter(id => !answers[id]?.length).length;
+  $("confirmSummary").textContent = left ? "You have " + left + " unanswered question(s)." :
+    "You have answered all the questions.";
+  $("confirmDialog").showModal();
+}
+
+function submit() {
+  submitting = true;
+  stopPaper();
+  persist();
+  $("rescueMessage").textContent = "Keep this tab open until your receipt appears.";
+  show("rescue");
+  save();
+}
+
+function conflict(status) {
+  stopped = true;
+  stopPaper();
+  $("rescueTitle").textContent = status === 401 ? "Session ended" : "Save interrupted";
+  $("rescueMessage").textContent = status === 401
+    ? "Ask your instructor for a replacement code. Only answers already saved on the server will carry over."
+    : "The server could not accept this version. Close any other quiz tabs. Reloading the saved version will discard unconfirmed edits from this tab. Tell your instructor before continuing.";
+  $("retryBtn").textContent = status === 401 ? "Return to sign-in" : "Reload saved version";
+  $("retryBtn").onclick = () => { clearPending(); location.reload(); };
+  show("rescue");
+}
+
+function result() {
+  stopped = true;
+  stopPaper();
+  const local = answers || pending()?.answers;
+  const missedChanges = local && !sameAnswers(local, attempt.answers);
+  clearPending();
+  const count = Object.values(attempt.answers).filter(a => a.length).length;
+  const reasons = {
+    manual: "Submitted by you", timeout: "Time expired", violations: "Violation limit reached",
+    closed: "Quiz closed by your instructor", faculty: "Submitted by your instructor",
+  };
+  $("resultMeta").textContent = quiz.title + " · " + new Date(attempt.submittedAt).toLocaleString() +
+    " · " + (reasons[attempt.submitReason] || "Recorded by the server");
+  const unstarted = attempt.startedAt == null;
+  $("resultTitle").textContent = unstarted ? "Attempt ended before you started" : "Submission confirmed";
+  $("rAnswered").textContent = unstarted ? "–" : count + " / " + quiz.totalQuestions;
+  $("rSwitches").textContent = attempt.violations;
+  $("rReceipt").textContent = attempt.receipt;
+  $("resultNotice").className = missedChanges || unstarted ? "notice warn" : "notice ok";
+  $("resultNotice").textContent = unstarted
+    ? "Your paper never opened. Keep this receipt and ask your instructor to review your attempt."
+    : missedChanges
+    ? "Some changes in this tab did not reach the server before submission. Tell your instructor now."
+    : "Keep your receipt and sign out. Your instructor will release scores separately.";
   show("result");
 }
 
-function receiptCode() {
-  const base = `${attemptId}|${Object.keys(answers).length}|${violations}`;
-  let h = 0;
-  for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0;
-  return h.toString(36).toUpperCase().slice(0, 8);
-}
-
-// A readable answer sheet: every question as the student saw it, with the
-// options they picked marked. Used by the rescue screen when the server never
-// confirmed the submit (failed = true), and during the quiz as a personal
-// backup (failed = false). The raw answers are embedded too, for the record.
-function downloadReceipt(failed = true) {
-  const s = window.__student || {};
-  const byId = Object.fromEntries((quiz?.questions || []).map((q) => [q.id, q]));
-  const body = order.map((qid, i) => {
-    const q = byId[qid];
-    if (!q) return "";
-    const picked = answers[qid] || [];
-    const opts = displayOptions(q, attemptId).map((o) => {
-      const on = picked.includes(o.key);
-      return `<li class="${on ? "on" : ""}">${on ? "&#9745;" : "&#9744;"}
-        <b>${escapeHtml(o.label)}.</b> ${escapeHtml(o.text)}
-        <small>(key ${escapeHtml(o.key)})</small></li>`;
-    }).join("");
-    return `<section><h3>Q${i + 1}. ${escapeHtml(q.question)}</h3>
-      <ul>${opts}</ul>${picked.length ? "" : "<p><i>Not answered</i></p>"}</section>`;
-  }).join("");
-
-  const data = {
-    attemptId, quizId: quiz?.id, quizTitle: quiz?.title,
-    name: s.name, sapId: s.sapId, answers, order, violations,
-    localTime: new Date().toISOString(),
-  };
-  const page = `<!DOCTYPE html><html><head><meta charset="utf-8">
-<title>Quiz answers — ${escapeHtml(s.sapId || "")}</title>
-<style>body{font-family:Segoe UI,system-ui,sans-serif;max-width:820px;margin:30px auto;padding:0 18px;line-height:1.5}
-h1{font-size:1.3rem}section{border-top:1px solid #ddd;padding-top:10px;margin-top:16px}
-h3{font-size:1rem}ul{list-style:none;padding:0}li{padding:5px 9px;border-radius:6px;margin:3px 0}
-li.on{background:#eaf4fb;border:1px solid #2e86c1}small{color:#888}</style></head><body>
-<h1>${escapeHtml(quiz?.title || "Quiz")} — answer sheet</h1>
-<p><b>${escapeHtml(s.name || "")}</b> · SAP ${escapeHtml(s.sapId || "")}<br>
-Saved locally at ${new Date().toLocaleString()} · receipt ${receiptCode()} ·
-${violations} violation(s)<br>
-<i>${failed
-    ? "Submission to the server was not confirmed. Email this file to your instructor."
-    : "Backup taken during the quiz. This is not a submission — the quiz is still submitted from the quiz page."}</i></p>
-${body}
-<script type="application/json" id="attempt">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>
-</body></html>`;
-
-  const blob = new Blob([page], { type: "text/html" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `quiz_answers_${safeId(s.sapId || "student")}.html`;
-  a.click();
-  // Revoking in the same tick can cancel the download in some browsers.
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-}
-
-// ---- utils ----
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
+$("loginForm").onsubmit = join;
+$("refreshBtn").onclick = loadQuizzes;
+$("agree").onchange = updateGate;
+$("beginBtn").onclick = begin;
+$("resumeBtn").onclick = async () => {
+  if (disconnected) return;
+  if (await goFullscreen() && !disconnected) uncover();
+  else $("proctorBody").textContent = "Allow full screen in this browser and try again.";
+};
+$("submitBtn").onclick = $("submitBtn2").onclick = confirmSubmission;
+$("cancelSubmit").onclick = () => $("confirmDialog").close();
+$("confirmSubmit").onclick = submit;
+$("retryBtn").onclick = save;
+$("leaveBtn").onclick = async () => {
+  $("leaveBtn").disabled = true;
+  try {
+    await api("/api/leave", { attemptId: attempt._id });
+    location.reload();
+  } catch (err) {
+    warn("leaveMsg", err.message);
+    $("leaveBtn").disabled = false;
+  }
+};
+window.addEventListener("beforeunload", event => {
+  if (!stopped && answers && (outbox || hasChanges())) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+// A normal reload fires visibilitychange after pagehide. Do not charge it
+// as a tab switch when the student resumes the quiz in the same browser.
+window.addEventListener("pagehide", () => proctor?.detach());
+window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+window.addEventListener("online", () => { if (retryDelay) save(); });
+init();

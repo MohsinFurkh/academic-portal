@@ -1,12 +1,9 @@
 // ---------------------------------------------------------------------------
 // Firebase for the assignment system
 // ---------------------------------------------------------------------------
-// Same project, same keys and same faculty list as quiz/ and exam/ — but a
-// SEPARATE app instance, so it keeps its own sign-in. That matters: the quiz
-// and the exam sign students in anonymously, and that anonymous session is
-// what ties a running paper to its browser. If signing in here replaced it, a
-// student with an exam open in another tab would lose that exam mid-paper.
-// With a named app, the two sessions never touch.
+// This uses the same project and faculty list as exam/ with a named app
+// instance. Signing in here must preserve the anonymous browser session
+// that a descriptive test in another tab depends on.
 //
 // Students here have a real account (email + password): an assignment runs
 // for days, is opened from several devices, and in a group is shared by
@@ -20,7 +17,7 @@ import {
   signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail,
   signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { app as sharedApp, ADMIN_EMAILS } from "../quiz/firebase-config.js";
+import { app as sharedApp, ADMIN_EMAILS } from "../assets/firebase-config.js";
 
 const NAME = "assignments";
 export const app = getApps().find((a) => a.name === NAME)

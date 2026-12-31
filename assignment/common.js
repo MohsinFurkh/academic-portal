@@ -287,10 +287,8 @@ export function answerStats(html) {
 // Authorship
 // ---------------------------------------------------------------------------
 // Every paragraph (list item, table cell, heading…) is stamped with the SAP ID
-// of the member who last typed in it. Counting the words under each stamp says
-// who wrote how much of the FINAL text — the strongest single piece of
-// contribution evidence, because it cannot be inflated without actually
-// writing. Text with no stamp came from the faculty's starter template.
+// of the member who last typed in it. A small edit can move a whole block
+// to another member. Never use these counts to allocate marks.
 //
 // Returns { [sapId | ""]: words } where "" is unattributed (template) text.
 export function authorshipWords(html) {
@@ -389,17 +387,18 @@ export function peerSummary(declarations, members) {
   return out;
 }
 
-// Suggested individual-mark factor (WebPA style). An equal share is 1.0; a
-// member the team says did twice an equal share gets more, one who did little
-// gets less. Evidence from team-mates is used when there is any, otherwise the
-// authorship share. Clamped so one lopsided rating cannot zero a student or
-// hand them far more than the work was worth.
-export function suggestedFactor(peerPct, authorPct, n, { min = 0.5, max = 1.2 } = {}) {
-  const fair = 100 / Math.max(1, n);
-  const basis = peerPct != null ? peerPct : authorPct;
-  if (basis == null || !Number.isFinite(Number(basis))) return 1;
-  const f = Number(basis) / fair;
+// This is advisory only. Retain the old call signature, but never use a
+// last-editor word count as a substitute for missing peer evidence.
+export function suggestedFactor(peerPct, _authorPct, n, { min = 0.5, max = 1.2 } = {}) {
+  if (peerPct == null || !Number.isFinite(peerPct)) return 1;
+  const f = peerPct / (100 / Math.max(1, n));
   return Math.round(Math.min(max, Math.max(min, f)) * 100) / 100;
+}
+
+// Preserve faculty decisions (including a deliberate zero). Suggestions
+// never prefill the grade, even if the whole group has filed declarations.
+export function initialFactor(saved) {
+  return saved?.factor ?? 1;
 }
 
 // ---------------------------------------------------------------------------

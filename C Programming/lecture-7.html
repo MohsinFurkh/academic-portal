@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-reader="standard">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -321,6 +321,14 @@
             border: 1px solid #f5c6cb;
         }
     </style>
+    <link rel="stylesheet" href="../assets/c-db-mobile.css" media="screen">
+<!-- portal:lesson -->
+<link rel="stylesheet" href="../assets/reading.css">
+<link rel="stylesheet" href="../assets/lesson-nav.css">
+<script defer src="../assets/lesson-nav.js" data-title="C Programming" data-course="index.html" data-prev="lecture-6.html" data-next="lecture-8.html"></script>
+<script defer src="../assets/learning-index.js"></script>
+<script defer src="../assets/learning.js"></script>
+<!-- /portal:lesson -->
 </head>
 <body>
     <div class="container">
@@ -333,7 +341,7 @@
             <button class="nav-btn" onclick="scrollToSection('classification')">📊 Classification</button>
             <button class="nav-btn" onclick="scrollToSection('types')">🏷️ Types</button>
             <button class="nav-btn" onclick="scrollToSection('precedence')">⚖️ Precedence</button>
-            <button class="nav-btn" onclick="scrollToSection('quiz')">🧠 Quiz</button>
+            <button class="nav-btn" onclick="scrollToSection('practice')">🧠 Practice</button>
         </div>
 
         <!-- Classification Section -->
@@ -349,7 +357,7 @@
 a--;  // Post-decrement: a becomes 5
 !a;   // Logical NOT
 ~a;   // Bitwise NOT
-sizeof(a);  // Size operator</pre></div>div>
+sizeof(a);  // Size operator</pre></div>
                 </div>
                 
                 <div class="operator-card">
@@ -382,7 +390,7 @@ int max = (a > b) ? a : b;  // max = 10
                         <option value="+">+ (Addition)</option>
                         <option value="-">- (Subtraction)</option>
                         <option value="*">* (Multiplication)</option>
-                        <option value="/"># (Division)</option>
+                        <option value="/">/ (Division)</option>
                         <option value="%">% (Modulus)</option>
                         <option value="==">== (Equal)</option>
                         <option value="!=">!= (Not Equal)</option>
@@ -614,8 +622,8 @@ if (!c) {
                         <option value="&">& (AND)</option>
                         <option value="|">| (OR)</option>
                         <option value="^">^ (XOR)</option>
-                        <option value="<<"><< (Left Shift)</option>
-                        <option value=">>>>> (Right Shift)</option>
+                        <option value="&lt;&lt;">&lt;&lt; (Left Shift)</option>
+                        <option value="&gt;&gt;">&gt;&gt; (Right Shift)</option>
                     </select>
                     <input type="number" id="bit2" placeholder="Second number" value="3">
                     <button onclick="calculateBitwise()">Calculate</button>
@@ -657,7 +665,7 @@ int main() {
     printf("Array length: %d\n", length);  // 10
     
     return 0;
-}</pre></div>div>
+}</pre></div>
 
             <div class="interactive-demo">
                 <h3>📏 sizeof Explorer</h3>
@@ -926,11 +934,65 @@ int main() {
             });
         });
 
-        // Interactive demo functionality
-        document.addEventListener('DOMContentLoaded', function() {
-            // Add any interactive functionality here
-            console.log('Lecture 7 page loaded successfully!');
-        });
+        function scrollToSection(id) {
+            document.getElementById(id).scrollIntoView();
+        }
+
+        // The examples here use signed 32-bit int arithmetic.
+        const field = id => document.getElementById(id);
+        const int32 = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+        function calculateResult() {
+            const a = field('operand1').valueAsNumber, b = field('operand2').valueAsNumber;
+            const op = field('operator').value, out = field('result');
+            if (!int32(a) || !int32(b)) {
+                out.textContent = 'Enter two signed 32-bit integers.';
+                return;
+            }
+            if ((op === '/' || op === '%') && (b === 0 || (a === -2147483648 && b === -1))) {
+                out.textContent = b === 0 ? 'Cannot divide by zero.' : 'The quotient would overflow a signed 32-bit int.';
+                return;
+            }
+            const operations = {
+                '+': () => a + b, '-': () => a - b, '*': () => a * b, '/': () => Math.trunc(a / b),
+                '%': () => a % b, '==': () => Number(a === b), '!=': () => Number(a !== b),
+                '>': () => Number(a > b), '<': () => Number(a < b)
+            };
+            const result = operations[op]();
+            out.textContent = int32(result) ? a + ' ' + op + ' ' + b + ' = ' + result : 'Signed 32-bit overflow.';
+        }
+
+        function calculateBitwise() {
+            const a = field('bit1').valueAsNumber, b = field('bit2').valueAsNumber;
+            const op = field('bitOp').value, out = field('bitwiseResult');
+            if (!int32(a) || !int32(b)) {
+                out.textContent = 'Enter two signed 32-bit integers.';
+                return;
+            }
+            if (op.length === 2 && (a < 0 || b < 0 || b > 31)) {
+                out.textContent = 'For this example use a non-negative value and a shift from 0 to 31.';
+                return;
+            }
+            if (op === '<<' && !int32(a * 2 ** b)) {
+                out.textContent = 'Signed 32-bit overflow.';
+                return;
+            }
+            const result = {'&': a & b, '|': a | b, '^': a ^ b, '<<': a << b, '>>': a >> b}[op];
+            out.textContent = a + ' ' + op + ' ' + b + ' = ' + result;
+        }
+
+        function showSizeof() {
+            const type = field('dataType').value;
+            const bytes = {char:1, short:2, int:4, long:8, float:4, double:8}[type];
+            field('sizeofResult').textContent = 'sizeof(' + type + ') = ' + bytes +
+                (bytes === 1 ? ' byte' : ' bytes') + ' on a typical LP64 system. Sizes can vary by platform.';
+        }
+
+        function calculateGrade() {
+            const marks = field('marks').valueAsNumber;
+            field('gradeResult').textContent = !Number.isInteger(marks) || marks < 0 || marks > 100
+                ? 'Enter an integer from 0 to 100.'
+                : 'Grade = ' + (marks >= 90 ? 'A' : marks >= 80 ? 'B' : marks >= 70 ? 'C' : marks >= 60 ? 'D' : 'F');
+        }
     </script>
 </body>
 </html>

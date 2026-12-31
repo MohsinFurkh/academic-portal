@@ -3,12 +3,12 @@
 Take-home assignments that run on this static site (GitHub Pages) with **Firebase
 Firestore** as the backend. Students write in the same editor as the class test —
 formatting, tables, symbols, equations — over days, from any device, alone or in a
-group of 2–6. You watch progress live, see **who wrote what**, and mark it in the same
+group of 2–6. You watch progress live, see **who last edited each paragraph**, and mark it in the same
 dashboard.
 
-It sits next to [`../quiz/`](../quiz/README.md) and [`../exam/`](../exam/README.md) and
-shares their Firebase project and faculty account. Its collections, rules and sign-in
-are separate, so the three never interfere.
+Assignments share a Firebase project and faculty account with
+[descriptive tests](../exam/README.md). Each has its own collections, rules and
+sign-in session. The [classroom quiz](../quiz/README.md) runs independently on a local server.
 
 | | Class test (`../exam/`) | Assignment (this folder) |
 |---|---|---|
@@ -28,12 +28,15 @@ are separate, so the three never interfere.
 1. **Email/Password sign-in** is already enabled (the faculty account uses it). Students
    create their own accounts on the assignment page — nothing to do in the console.
 2. **Publish the rules.** Copy the whole of [`../firestore.rules`](../firestore.rules) into
-   Firebase console → Firestore → Rules → **Publish**. The assignment section is new; the
-   quiz and exam sections are unchanged.
+   Firebase console → Firestore → Rules → **Publish**. The file also covers descriptive
+   tests and restricts the old MCQ collections to faculty reads.
 3. **Create the indexes** Firestore asks for. The dashboard runs a few `where("aid", "==", …)`
    queries; if the console shows *"The query requires an index"* with a link, click it.
    (Single-field equality queries normally need none.)
-4. Open `assignment/selftest.html` — every check should pass.
+4. Open `assignment/selftest.html` — every check should pass. To exercise the student
+   save and submission handlers against synthetic transactions from the project root, run
+   `node --experimental-vm-modules assignment/test_submission.mjs`. This uses Node's built-in
+   test runner and does not connect to Firebase.
 
 Students open **`assignment/`**. You open **`assignment/admin.html`**.
 
@@ -80,39 +83,59 @@ change groups from the table instead.
 
 ---
 
-## How group work is kept honest
+## Reviewing individual contributions
 
 Every member of a group writes in **one shared submission**. The page records the
 evidence you need to mark individuals fairly:
 
 | Evidence | How it is collected | Can a student fake it? |
 |---|---|---|
-| **Who wrote each paragraph** | Every paragraph, list item, table cell and heading is stamped with the SAP ID of the member who last typed in it. The dashboard counts the words under each stamp and can colour the text by author. | Not through the page — typing in a paragraph is the only way to take it over, and starter-template text is credited to nobody. A console-savvy student editing a section could re-stamp paragraphs by hand; every earlier version is in the edit history, so it shows. |
-| **Keys typed, active time, edit sessions** | Counted by the editor, per member. The rules let each member update **only their own** counters. | A member could only inflate their own numbers by tampering in the browser console — and words-vs-keys mismatches are flagged ⚑. |
-| **Edit history** | Every editing session writes an immutable snapshot (who, which section, words before → after, keys, the text itself) stamped with the **server's** time. You can open any snapshot. | No — entries are create-only and time-stamped by the server. |
+| **Last editor of each paragraph** | Paragraphs, list items, table cells and headings carry the SAP ID of the member who last edited that block. The dashboard counts the current words under each stamp. | Even a typo correction can move an entire paragraph to a different member. A word share cannot establish authorship or account for research, design and other work outside the editor. |
+| **Keys typed, active time, edit sessions** | Counted by the editor, per member. The rules let each member update **only their own** counters. | Client-side figures can be inaccurate. Review them alongside the history and declarations. |
+| **Edit history** | A completed editing session with changes writes an immutable snapshot (who, which section, words before → after, keys, the text itself) stamped with the **server's** time. You can open any snapshot. | No — entries are create-only and time-stamped by the server. |
 | **Private declaration** | Each member splits 100% of the work across the group and describes their own part. Stored in a separate document **only that student and you can read** — team-mates never see how they were rated. Open until 72 h after the deadline. | It is an opinion, and is shown as one: team-mates' average rating is reported separately from the self-rating. |
 | **Blocked pastes** | Every attempt to paste or drop text from outside is refused and counted per member. | — |
 
-In the **Evaluate** window you mark each section once (the group mark), then each member
-gets an individual mark = group total × factor. The **suggested factor** comes from
-the team-mates' ratings (self-ratings excluded), rescaled so the group adds up to 100% —
-so a group where everyone rates themselves generously is not marked down as a whole —
-divided by an equal share. Until every member has been rated it falls back to the share
-of words written. It is limited to 0.5–1.2. Change any factor, or type a mark directly.
+In **Evaluate**, mark each section once. The individual mark is the group total
+multiplied by a factor, rounded to the nearest half mark and capped at the maximum.
+**New factors default to 1.0.** Existing factors and marks are preserved when opened.
+Word shares never change a mark. When all members have valid declarations and the
+peer ratings have a positive total, the table shows an advisory factor. Peer averages
+exclude self-ratings, are rescaled to total 100%, then divided by an equal share and
+limited to 0.5–1.2. Review the evidence before changing a factor or typing a mark.
 
 ### Editing together without overwriting each other
 
 Only one member edits a section at a time. Clicking a section takes it; team-mates see
 *"Aisha is editing this section"* and watch the text update live. It is freed when the
-member presses **Done editing**, leaves the page, or stops typing for 3 minutes. A section
-whose holder has gone silent for 70 seconds (laptop closed, network lost) can be taken
-over. Different members can edit different sections at the same time.
+member presses **Done editing**, returns to the list, signs out, or stops typing for
+3 minutes, provided the save succeeds. If the tab closes or the connection fails, a
+section whose holder has gone silent for 70 seconds can be taken over. Different members
+can edit different sections at the same time.
+
+### Saving and submitting
+
+- Wait for **All saved** before changing devices. If a save fails, retry it or download
+  a copy. A failed release keeps the section open for another attempt.
+- Ask other editors, including anyone using a second tab, to press **Done editing**.
+  The server transaction checks who holds each section again before submitting.
+- Submission waits for outstanding writes. The last edits, revision records, released
+  locks and submitted status are committed together. If a pending save fails, submitting
+  stops. Check your work and retry. A confirmed submission shows its server time and
+  receipt in the assignment. All group members see the same receipt.
+- If a deadline, a takeover or a faculty action displaces unsaved text, **Download
+  local edits** saves a separate recovery copy. This copy exists only in the current
+  tab until downloaded. It is not part of the submitted work. If another tab signs
+  you out, sign back into the same account and open the same submission in this
+  tab to recover unconfirmed edits. Closing or reloading the tab clears these copies.
+- If the instructor reopens a submission while confirmation is pending, the latest
+  server draft becomes editable again and the previous receipt no longer applies.
 
 ---
 
 ## During and after
 
-- **Live table** — status, words, a bar of who wrote how much, last edit, declarations,
+- **Live table** — status, words, a bar of last-editor word shares, last edit, declarations,
   links, mark. *Students who have not started / not in a group* lists everyone missing.
 - **Extend** — a later deadline for one submission only (optionally reopening a
   submitted one).
@@ -177,7 +200,9 @@ No student file is ever stored — only links.
 | `admin.html`, `admin.js` | Faculty dashboard |
 | `editor.js` | The exam's editor without image upload, plus authorship stamps and read-only mode |
 | `guard.js` | Copy/paste guard (the exam's rules without proctoring) |
-| `common.js` | Pure helpers: authorship, peer assessment, links, groups, time — unit-tested |
-| `firebase.js` | A separate Firebase app instance, so this sign-in never disturbs a quiz or exam open in another tab |
+| `common.js` | Pure helpers for editing activity, peer assessment, links, groups and time |
+| `submission.js` | Serialized writes, transaction checks and server confirmation |
+| `test_submission.mjs` | Offline regression tests for saves, submission, recovery and grading |
+| `firebase.js` | A separate Firebase app instance, so this sign-in preserves a descriptive test open in another tab |
 | `selftest.html`, `selftest.js` | Offline checks |
 | `sample-assignment.json` | Example sections file |

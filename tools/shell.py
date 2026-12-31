@@ -23,6 +23,7 @@ PORTFOLIO = "https://mohsinfurkh.github.io/"
 
 NAV = [
     ("courses", "Courses", "index.html#courses"),
+    ("assessments", "Assessments", "index.html#assessments"),
     ("research", "Research", "research.html"),
     ("blog", "Blog", "blog/index.html"),
     ("about", "About", "about.html"),
@@ -98,13 +99,33 @@ def head(title, description, depth=0, canonical="", extra_head="", og_type="webs
 """
 
 
-def masthead(active="", depth=0):
+def learning_head(depth):
+    base = "../" * depth
+    return f"""
+<!-- portal:study -->
+<link rel="stylesheet" href="{base}assets/learning.css">
+<script defer src="{base}assets/learning-index.js"></script>
+<script defer src="{base}assets/learning.js"></script>
+<!-- /portal:study -->"""
+
+
+def masthead(active="", depth=0, *, home=False):
     base = "../" * depth
     links = []
     for key, text, href in NAV:
+        if home and href.startswith("index.html#"):
+            href = href[len("index.html"):]
         cur = ' aria-current="page"' if key == active else ""
         links.append(f'<li><a class="nav__link" href="{base}{href}"{cur}>{text}</a></li>')
-    return f"""<header class="masthead">
+    search_button = "" if home else f"""<button class="icon-btn search-toggle" type="button" aria-expanded="false"
+        aria-controls="masthead-search" aria-label="Search the portal">{icon('search')}</button>
+"""
+    drawer = "" if home else f"""<div class="masthead__search" id="masthead-search" data-open="false">
+<div class="wrap">{search("nav")}</div>
+</div>
+"""
+    home_search = f'<div class="hero__search">{search("hero", "Search the portal")}</div>' if home else ""
+    return f"""<header class="masthead{" masthead--home" if home else ""}">
 <div class="wrap masthead__inner">
 <a class="brand" href="{base}index.html">
 <span class="brand__name">{AUTHOR}</span>
@@ -113,20 +134,16 @@ def masthead(active="", depth=0):
 <nav id="site-nav" class="nav" data-open="false" aria-label="Main">
 <ul style="display:contents">{''.join(links)}</ul>
 </nav>
+{home_search}
 <div class="masthead__tools">
-<button class="icon-btn search-toggle" type="button" aria-expanded="false"
-        aria-controls="masthead-search" aria-label="Search the portal">{icon('search')}</button>
-<button class="icon-btn theme-toggle" type="button" aria-label="Switch theme">
+{search_button}<button class="icon-btn theme-toggle" type="button" aria-label="Switch theme">
 {icon('sun', 'icon-sun')}{icon('moon', 'icon-moon')}
 </button>
 <button class="icon-btn nav-toggle" type="button" aria-expanded="false"
         aria-controls="site-nav" aria-label="Menu">{icon('menu')}</button>
 </div>
 </div>
-<div class="masthead__search" id="masthead-search" data-open="false">
-<div class="wrap">{search("nav")}</div>
-</div>
-</header>
+{drawer}</header>
 <main id="main">
 """
 
@@ -148,8 +165,9 @@ def search(uid="main", placeholder="Search courses, topics and resources"):
 """
 
 
-def footer(depth=0):
+def footer(depth=0, *, faculty_link=False):
     base = "../" * depth
+    faculty = f'<a href="{base}faculty/index.html">Faculty dashboard</a>\n' if faculty_link else ""
     return f"""</main>
 <footer class="site-footer">
 <div class="wrap">
@@ -165,9 +183,10 @@ def footer(depth=0):
 <a href="{base}research.html">Research</a>
 <a href="{base}blog/index.html">Blog</a>
 <a href="{base}about.html">About</a>
-<a href="{base}quiz/index.html">Live quiz</a>
+<a href="{base}quiz/index.html">Classroom quiz</a>
 <a href="{base}exam/index.html">Class test</a>
-</div>
+<a href="{base}assignment/index.html">Assignments</a>
+{faculty}</div>
 </div>
 <div>
 <p class="site-footer__col-head">Elsewhere</p>
@@ -197,3 +216,8 @@ def write(path, parts):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("".join(parts))
     print(f"  wrote {path}")
+
+
+def app_head():
+    return """<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="images/app-192.png">"""

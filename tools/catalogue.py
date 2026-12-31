@@ -5,6 +5,10 @@ Every figure here is taken from the existing pages; nothing is invented.
 `status` is one of: current, completed, archived, empty.
 """
 
+# A legacy evaluation form is listed in a lab guide for navigation only.
+# Keep it out of study downloads, lecture retrieval and companion links.
+ASSESSMENT_FORMS = {"Database Systems/database_lab_viva.html"}
+
 SESSIONS = [
     {
         "key": "current",
@@ -87,7 +91,7 @@ COURSES = [
         "desc": "The evolution from waterfall to agile, the DevOps principles that "
                 "followed, the CI/CD toolchain, distributed version control, and "
                 "monitoring through to DevSecOps.",
-        "meta": ["5 units", "18 lectures", "2 quizzes"],
+        "meta": ["5 units", "18 lectures"],
     },
     {
         "dir": "DevOps",
@@ -99,7 +103,7 @@ COURSES = [
         "desc": "DevOps in depth: business context and team dynamics, adoption and "
                 "architecture, core practices, tooling, testing and deployment, and "
                 "issue tracking.",
-        "meta": ["7 units", "18 lectures", "2 quizzes"],
+        "meta": ["7 units", "18 lectures"],
     },
     {
         "dir": "DevOps Automation",
@@ -149,7 +153,7 @@ COURSES = [
         "desc": "Python from the interpreter up: collections and functions, files and "
                 "exceptions, GUI programming and data connectivity, object orientation, "
                 "and data analysis with NumPy and pandas.",
-        "meta": ["6 units", "49 lectures", "12 lab experiments"],
+        "meta": ["6 units", "29 published lectures", "12 lab experiments"],
     },
     {
         "dir": "Object Oriented Programming",

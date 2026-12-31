@@ -2,7 +2,7 @@
 // Proctoring engine
 // ---------------------------------------------------------------------------
 // Kept separate from student.js so it can be driven by quiz/selftest.html
-// without touching Firestore. It owns exactly one thing: deciding when a
+// without touching student records. It owns exactly one thing: deciding when a
 // student has left the assessment, and what happens next.
 //
 //   createProctor({ maxViolations, onViolation, onLimit })

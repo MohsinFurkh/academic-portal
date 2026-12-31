@@ -1,11 +1,10 @@
-import { db, onUser, signIn, logOut, isAdminUser, authMessage } from "./firebase.js";
 import {
   collection, doc, setDoc, updateDoc, getDoc, getDocs, deleteDoc, query, where, orderBy,
   onSnapshot, writeBatch, serverTimestamp, arrayUnion, arrayRemove, deleteField, Timestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import {
   normalizeAssignment, totalMarks, nextSectionId, starterToHtml, sanitizeHtml, answerStats,
-  authorshipWords, mergeCounts, authorshipShares, peerSummary, suggestedFactor, checkLink,
+  authorshipWords, mergeCounts, authorshipShares, peerSummary, suggestedFactor, initialFactor, checkLink,
   parseRoster, parseDomains, parseGroups, toMillis, effectiveDeadline, fmtDate, fmtMinutes,
   toLocalInput, fromLocalInput, escapeHtml, slug, joinCode, memberColour,
   parseTopics, topicsToText, assignTopicIds,
@@ -13,13 +12,23 @@ import {
 } from "./common.js";
 import { renderMath } from "./editor.js";
 
+// Preserve the assignment account when faculty open this editor from their
+// dashboard. Direct visits keep using the original assignment login.
+const entry = new URLSearchParams(location.search);
+const fromFaculty = entry.has("assessment") || entry.get("create") === "1";
+const service = fromFaculty ? await import("../faculty/sources.mjs") : await import("./firebase.js");
+const {db, isAdminUser, onUser} = service;
+const signIn = fromFaculty ? service.login : service.signIn;
+const logOut = fromFaculty ? service.logout : service.logOut;
+const authMessage = fromFaculty ? () => "Check your faculty credentials and connection." : service.authMessage;
+
 // ---------------------------------------------------------------------------
 // Faculty dashboard for assignments
 // ---------------------------------------------------------------------------
 //   * create / edit an assignment: brief, deadline, individual or group,
 //     roster, optional template, sections with starter text and marking scheme
 //   * watch submissions live, manage groups, grant extensions, reopen
-//   * evaluate with the contribution evidence side by side: who wrote which
+//   * evaluate with the contribution evidence side by side: who last edited which
 //     paragraph, typing and editing history, private peer declarations —
 //     and turn a group mark into individual marks
 //   * release marks: each student then sees only their own
@@ -88,6 +97,12 @@ onUser((user) => {
     $("gateView").classList.remove("hidden");
     $("app").classList.add("hidden");
     $("whoAdmin").textContent = "";
+    if (fromFaculty && started) {
+      // Drop the monitor, dialogs and private results before another login.
+      document.documentElement.style.visibility = "hidden";
+      location.reload();
+      return;
+    }
     if (user && !user.isAnonymous && !isAdminUser(user)) {
       msg($("gateMsg"), "That account is not on the faculty list.", "err");
       logOut();
@@ -133,7 +148,11 @@ function initApp() {
   $("extClear").addEventListener("click", () => saveExtension(true));
 
   resetForm();
-  loadLists();
+  const target = entry.get("assessment");
+  loadLists(target).then(() => {
+    if (target) $("monitorSel").focus();
+  });
+  if (!target && entry.get("create") === "1") $("title").focus();
   setInterval(() => { if (rows.length) renderRows(); }, 30000);
 }
 
@@ -593,8 +612,9 @@ async function loadLists(selectId) {
   }
   const keep = selectId || $("monitorSel").value;
   $("monitorSel").innerHTML = opts;
-  if (keep && items.some((z) => z.id === keep)) $("monitorSel").value = keep;
+  if (selectId || (keep && items.some((z) => z.id === keep))) $("monitorSel").value = keep;
   startMonitor($("monitorSel").value);
+  if (selectId && !$("monitorSel").value) msg($("monitorMsg"), "That assignment is unavailable. Select one from the list.");
 }
 
 // ===========================================================================
@@ -1092,12 +1112,10 @@ async function openEval(r) {
     const s = c[m] || {};
     const words = counts[m] || 0;
     const typed = s.typed || 0;
-    // A member credited with far more words than keys they pressed did not
-    // type them here. Evidence to look at, not a verdict.
-    const suspect = words > 40 && typed < words * 3;
     const p = peers[m] || {};
-    const factor = suggestedFactor(p.share, isGroup ? shares[m] : 100, r.members.length);
-    return { m, s, words, typed, suspect, p, factor };
+    const complete = p.share != null && r.members.every(id => peers[id]?.self != null);
+    const factor = complete ? suggestedFactor(p.share, null, r.members.length) : null;
+    return { m, s, words, typed, p, factor };
   });
 
   const evidenceHtml = `
@@ -1105,24 +1123,25 @@ async function openEval(r) {
     <div class="legend">${r.members.map((m) => `<span><i style="background:${memberColour(r.members, m)}"></i>${escapeHtml(r.memberNames?.[m] || m)}</span>`).join("")}
       ${counts[""] ? `<span><i style="background:#7f8c8d"></i>starter template (${counts[""]} words)</span>` : ""}</div>
     <div style="overflow-x:auto"><table class="contrib-table">
-      <thead><tr><th>Member</th><th class="right-align">Words written</th><th class="right-align">Keys typed</th>
+      <thead><tr><th>Member</th><th class="right-align">Words last edited</th><th class="right-align">Keys typed</th>
         <th class="right-align">Active</th><th class="right-align">Sessions</th><th class="right-align">Blocked pastes</th>
-        ${isGroup ? `<th class="right-align">Team-mates say</th><th class="right-align">Self</th><th class="right-align">Suggested factor</th>` : ""}</tr></thead>
+        ${isGroup ? `<th class="right-align">Team-mates say</th><th class="right-align">Self</th><th class="right-align">Peer suggestion</th>` : ""}</tr></thead>
       <tbody>${evidence.map((x) => `<tr>
         <td><span class="legend" style="margin:0"><span><i style="background:${memberColour(r.members, x.m)}"></i>${escapeHtml(r.memberNames?.[x.m] || x.m)}</span></span>
           <span class="mono muted" style="font-size:.75rem">${escapeHtml(x.m)}${claims[x.m] ? " · " + escapeHtml(claims[x.m].email) : ""}</span></td>
         <td class="right-align">${x.words}${isGroup ? ` <span class="muted">(${shares[x.m]}%)</span>` : ""}</td>
-        <td class="right-align">${x.typed.toLocaleString()}${x.suspect ? ` <span title="Many more words than keys typed — check the edit history" style="color:var(--bad)">⚑</span>` : ""}</td>
+        <td class="right-align">${x.typed.toLocaleString()}</td>
         <td class="right-align">${fmtMinutes(x.s.activeSec)}</td>
         <td class="right-align">${x.s.sessions || 0}</td>
         <td class="right-align">${(x.s.pastes || 0) ? `<b style="color:var(--warn)">${x.s.pastes}</b>` : 0}${(x.s.bulk || 0) ? ` <span class="muted" title="bulk text inserts">+${x.s.bulk}b</span>` : ""}</td>
         ${isGroup ? `<td class="right-align">${x.p.peer == null ? "–" : x.p.peer + "%"} <span class="muted">(${x.p.raters})</span>${x.p.share != null ? `<br><span class="muted" style="font-size:.75rem">→ ${x.p.share}% share</span>` : ""}</td>
           <td class="right-align">${x.p.self == null ? "–" : x.p.self + "%"}</td>
-          <td class="right-align"><b>${x.factor}</b></td>` : ""}
+          <td class="right-align"><b>${x.factor ?? "Review"}</b></td>` : ""}
       </tr>`).join("")}</tbody></table></div>
-    <p class="fine">An equal share is ${isGroup ? (100 / r.members.length).toFixed(0) + "%" : "100%"}. Suggested factor =
-      team-mates’ ratings, rescaled so the group adds up to 100%, ÷ equal share. Until every member has
-      been rated it falls back to the share of words written. Limited to 0.5–1.2.</p>
+    ${isGroup ? `<p class="fine">A small edit can move an entire paragraph to its last editor.
+      Word counts never set a mark. Once all declarations are valid, the peer suggestion divides
+      each rescaled peer share by an equal share (${(100 / r.members.length).toFixed(1)}%),
+      limited to 0.5–1.2. Review contributions and history before applying any adjustment.</p>` : ""}
     ${isGroup ? `<details><summary style="cursor:pointer;font-weight:600;color:var(--primary)">Private declarations (${Object.keys(d).length} of ${r.members.length})</summary>
       ${r.members.map((m) => {
       const x = d[m];
@@ -1136,7 +1155,7 @@ async function openEval(r) {
       return `<li><div class="lk">${ok.ok ? `<a href="${escapeHtml(ok.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.label || ok.host)}</a>` : escapeHtml(l.label || "")}
         <div class="by">${escapeHtml(ok.host || l.url)} · added by ${escapeHtml(l.name || l.by || "")}</div></div></li>`;
     }).join("")}</ul>` : ""}
-    <label class="chk-line" style="margin-top:14px"><input type="checkbox" id="showAuthors" checked /> Colour each paragraph by who wrote it</label>`;
+    <label class="chk-line" style="margin-top:14px"><input type="checkbox" id="showAuthors" checked /> Colour each paragraph by its last editor</label>`;
 
   // ---- Sections ----
   const sectionsHtml = qs.map((q, i) => {
@@ -1176,13 +1195,12 @@ async function openEval(r) {
   const members = r.members;
   const indiv = isGroup ? `
     <h3 style="margin:18px 0 6px">Individual marks</h3>
-    <p class="fine">Individual mark = group total × factor (rounded to 0.5, never above the maximum). Change a factor, or type a mark directly.</p>
+    <p class="fine">New factors start at 1.0. To adjust a mark, change the factor or type a mark directly. Calculated marks are rounded to 0.5 and capped at the maximum.</p>
     <table><thead><tr><th>Member</th><th style="width:100px">Factor</th><th style="width:110px">Mark</th><th>Comment for this student only</th></tr></thead><tbody>
     ${members.map((m) => {
       const saved = ev.members?.[m];
-      const sug = evidence.find((x) => x.m === m).factor;
       return `<tr><td>${escapeHtml(r.memberNames?.[m] || m)}</td>
-        <td><input type="number" class="ev-factor" data-m="${escapeHtml(m)}" step="0.05" min="0" max="2" value="${saved?.factor ?? sug}" /></td>
+        <td><input type="number" class="ev-factor" data-m="${escapeHtml(m)}" step="0.05" min="0" max="2" value="${initialFactor(saved)}" /></td>
         <td><input type="number" class="ev-score" data-m="${escapeHtml(m)}" step="0.5" min="0" value="${saved?.score ?? ""}" ${saved?.manual ? 'data-manual="1"' : ""} /></td>
         <td><textarea class="ev-comment" data-m="${escapeHtml(m)}" rows="1" style="font-family:inherit">${escapeHtml(saved?.comment || "")}</textarea></td></tr>`;
     }).join("")}</tbody></table>` : `
@@ -1207,7 +1225,7 @@ async function openEval(r) {
   $("evalBody").querySelectorAll(".ev-score").forEach((el) => el.addEventListener("input", () => { el.dataset.manual = "1"; }));
   $("evalBody").querySelectorAll("button[data-rev]").forEach((b) => b.addEventListener("click", () => showRev(Number(b.dataset.rev))));
   $("evalMax").textContent = totalMarks(qs);
-  recompute();
+  recompute(true);
   await renderMath($("evalBody"));
   $("evalModal").classList.remove("hidden");
 }
@@ -1232,7 +1250,7 @@ async function showRev(i) {
   await renderMath($("revView"));
 }
 
-function recompute() {
+function recompute(loading = false) {
   let t = 0;
   $("evalBody").querySelectorAll(".ev-mark").forEach((el) => {
     const n = Number(el.value);
@@ -1242,7 +1260,7 @@ function recompute() {
   $("evalTotal").textContent = t;
   const max = totalMarks(monA.questions);
   $("evalBody").querySelectorAll(".ev-score").forEach((el) => {
-    if (el.dataset.manual === "1") return;
+    if (el.dataset.manual === "1" || (loading === true && el.value !== "")) return;
     const f = Number($("evalBody").querySelector(`.ev-factor[data-m="${CSS.escape(el.dataset.m)}"]`)?.value);
     const s = Math.min(max, Math.round(t * (Number.isFinite(f) ? f : 1) * 2) / 2);
     el.value = s;
@@ -1327,7 +1345,7 @@ async function saveEval() {
 // ===========================================================================
 function exportCsv() {
   if (!monA) return;
-  const header = ["Assignment", "Group", "Topic", "SAP ID", "Name", "Email", "Status", "Submitted", "Words written",
+  const header = ["Assignment", "Group", "Topic", "SAP ID", "Name", "Email", "Status", "Submitted", "Words last edited",
     "Share %", "Keys typed", "Active min", "Sessions", "Blocked pastes", "Peer %", "Self %",
     "Group mark", "Individual mark", "Max"];
   const lines = [header.map(csv).join(",")];
@@ -1404,7 +1422,7 @@ article:first-of-type{page-break-before:avoid}h2{font-size:1.15rem;color:#1a5276
 table{border-collapse:collapse}td,th{border:1px solid #cfd8e0;padding:5px 8px}</style></head><body>
 <h1>${escapeHtml(a.title)} — submissions</h1>
 <p class="meta">${live.length} submission(s) · ${qs.length} section(s) · ${totalMarks(qs)} marks · deadline ${fmtDate(toMillis(a.deadline))} ·
-generated ${new Date().toLocaleString()}<br>Coloured bars show who last wrote each paragraph.
+generated ${new Date().toLocaleString()}<br>Coloured bars show who last edited each paragraph.
 <b>Faculty copy — contains the marking scheme.</b></p>
 ${body}
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"><\/script>

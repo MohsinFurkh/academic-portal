@@ -1,7 +1,7 @@
-import { db, ensureAuth } from "../quiz/firebase-config.js";
+import { db, ensureAuth } from "../assets/firebase-config.js";
 import {
   collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc,
-  increment, arrayUnion, serverTimestamp,
+  increment, arrayUnion, serverTimestamp, onSnapshot, getDocFromServer,
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import {
   safeId, fmtTime, escapeHtml, readingSeconds, attemptMinutes, extraMinutes,
@@ -57,6 +57,9 @@ let finished = false;
 let saveTimer = null;
 let paused = false;
 let pendingWrites = 0;
+let stopAttemptWatch = null;
+let editVersion = 0;
+let savedVersion = 0;
 
 const LS_KEY = "examAttempt_v1";
 const MAX_LOGGED_EVENTS = 80;   // keeps the attempt document small
@@ -74,7 +77,7 @@ async function init() {
   $("submitBtn").addEventListener("click", () => confirmSubmit("manual"));
   $("submitBtn2").addEventListener("click", () => confirmSubmit("manual"));
   $("resumeBtn").addEventListener("click", resumeFromViolation);
-  $("retryBtn").addEventListener("click", () => doSubmit(lastSubmitReason, true));
+  $("retryBtn").addEventListener("click", () => doSubmit(lastSubmitReason));
   $("downloadBtn").addEventListener("click", () => downloadPaper(true));
   $("backupBtn").addEventListener("click", downloadBackup);
   $("backupBtn2").addEventListener("click", downloadBackup);
@@ -151,8 +154,10 @@ async function onContinue() {
 
   $("startBtn").disabled = true;
   try {
-    const zdoc = await getDoc(doc(db, "exams", examId));
-    if (!zdoc.exists()) throw new Error("Test not found");
+    const zdoc = await getDocFromServer(doc(db, "exams", examId));
+    if (!zdoc.exists() || !zdoc.data().active) {
+      return msg($("loginMsg"), "This test is no longer open. Reload the page to see available tests.", "warn");
+    }
     exam = { id: examId, ...zdoc.data() };
     maxViolations = Math.max(1, exam.maxViolations || 3);
     $("ruleMax").textContent = maxViolations;
@@ -199,7 +204,9 @@ async function onContinue() {
     }
   } catch (e) {
     console.error(e);
-    msg($("loginMsg"), "Something went wrong starting the test. Please try again.");
+    msg($("loginMsg"), e.code === "permission-denied"
+      ? "This test is no longer available. Reload the page or contact your instructor."
+      : "Something went wrong starting the test. Please try again.");
   } finally {
     $("startBtn").disabled = false;
   }
@@ -326,7 +333,15 @@ async function onBegin() {
 
   // Read the server's own timestamp back, so the countdown cannot be stretched
   // by changing the device clock.
-  const fresh = await getDoc(attemptRef);
+  let fresh;
+  try {
+    fresh = await getDocFromServer(attemptRef);
+  } catch (e) {
+    exitFullscreen();
+    show("login");
+    return msg($("loginMsg"), "Your test has started. Check your connection and continue in this browser to resume.", "warn");
+  }
+  if (fresh.data()?.status === "submitted") return endByFaculty(fresh.data());
   const startedMs = toMillis(fresh.data().startedAt) || Date.now();
   clockOffset = startedMs - Date.now();
   deadlineAt = startedMs + attemptMinutes(exam, fresh.data()) * 60 * 1000;
@@ -351,7 +366,7 @@ async function resumeAttempt(data) {
   // Faculty pressed "Allow resume": the paper may be picked up on a device
   // other than the one that started it. Claiming it ties the attempt to THIS
   // browser and spends the grant, so nobody can walk in behind the student.
-  if (data.resumeAllowed && data.uid !== uid) {
+  if (data.resumeAllowed) {
     try {
       await updateDoc(attemptRef, { uid, resumeAllowed: false, lastSeenAt: serverTimestamp() });
     } catch (e) {
@@ -379,25 +394,89 @@ async function syncClock() {
     const data = snap.data() || {};
     const serverNow = toMillis(data.lastSeenAt);
     if (serverNow) clockOffset = serverNow - Date.now();
-    if (data.status === "submitted" && !finished && !submitting) return endByFaculty();
+    if (data.status === "submitted" && !snap.metadata.hasPendingWrites) return observeAttempt(data);
     applyGrantedTime(data);
   } catch (e) {
-    console.warn("clock sync failed", e);
+    if (e.code === "permission-denied") await checkAttempt();
+    else console.warn("clock sync failed", e);
   }
 }
 
-// Faculty pressed "Force submit" while this browser was still open.
-function endByFaculty() {
+// A force-submit closes writes immediately. Watch the attempt independently
+// of the heartbeat, and never treat the SDK’s local optimistic event as a receipt.
+function watchAttempt() {
+  stopAttemptWatch?.();
+  stopAttemptWatch = onSnapshot(attemptRef, { includeMetadataChanges: true }, (snap) => {
+    if (finished || snap.metadata.hasPendingWrites || snap.metadata.fromCache) return;
+    observeAttempt(snap.data());
+  }, (err) => {
+    if (finished) return;
+    if (err.code === "permission-denied") return endByFaculty(null);
+    console.warn("attempt watch failed", err);
+    toast("Live updates unavailable. Check your connection and tell your instructor.", "warn");
+  });
+}
+
+function observeAttempt(data) {
+  if (finished) return;
+  if (!data || data.uid !== uid) return endByFaculty(null);
+  if (data.status === "submitted") {
+    // The local submit promise owns the success screen for a normal submission.
+    if (!submitting || data.submitReason === "faculty") endByFaculty(data);
+    return;
+  }
+  applyGrantedTime(data);
+}
+
+async function checkAttempt() {
+  if (finished) return;
+  try {
+    const snap = await getDocFromServer(attemptRef);
+    if (!snap.metadata.hasPendingWrites) observeAttempt(snap.data());
+  } catch (err) {
+    if (err.code === "permission-denied") endByFaculty(null);
+  }
+}
+
+function freezePaper() {
+  $("examView").inert = true;
+  // Equation, symbol, table and diagram dialogs mount outside the exam view.
+  document.querySelectorAll("body > .modal").forEach(el => el.classList.add("hidden"));
+}
+
+function finishAttempt() {
   finished = true;
+  window.removeEventListener("beforeunload", beforeUnload);
+  stopAttemptWatch?.();
+  stopAttemptWatch = null;
   clearInterval(timerHandle);
   clearInterval(heartbeatHandle);
   clearTimeout(saveTimer);
   disableProctoring();
   exitFullscreen();
+  freezePaper();
+  $("netChip").classList.add("hidden");
   $("proctorOverlay").classList.add("hidden");
-  localStorage.removeItem(LS_KEY);
-  paintResult("Attempt closed",
-    "Your instructor closed this paper. Everything already saved on the server was kept.");
+  try { localStorage.removeItem(LS_KEY); } catch (e) { /* storage unavailable */ }
+}
+
+function endByFaculty(data) {
+  if (finished) return;
+  finishAttempt();
+  if (!data) {
+    show("result");
+    $("resultTitle").textContent = "Attempt unavailable";
+    $("resultMeta").textContent = "This browser no longer has access to the paper. Contact your instructor.";
+    $("resultView").querySelectorAll(".stat-grid, #resultNotice").forEach(el => el.classList.add("hidden"));
+    return;
+  }
+  // Count only the answers that were actually accepted at the cutoff.
+  wordCounts = data.wordCounts || {};
+  violations = data.violations || 0;
+  imageCount = data.imageCount || 0;
+  paintResult("Attempt closed", data.submitReason === "faculty"
+    ? "Your instructor closed this paper. Only answers already saved on the server were kept."
+    : "This paper has already been submitted.");
 }
 
 function applyGrantedTime(data) {
@@ -427,12 +506,13 @@ async function enterExam() {
   $("examViewTitle").textContent = exam.title;
   $("switchCount").textContent = violations;
   show("exam");                      // editors need to be laid out to size right
+  watchAttempt();
   await renderQuestions();
+  if (finished) return;
   addWatermark();
   enableProctoring();
-  startTimer();
   startHeartbeat();
-  if (now() >= deadlineAt) confirmSubmit("time", true);
+  startTimer();
 }
 
 async function renderQuestions() {
@@ -468,6 +548,9 @@ async function renderQuestions() {
       maxChars: MAX_ANSWER_CHARS,
       maxImages: IMG_MAX_PER_QUESTION,
       onChange: (html, st) => {
+        if (finished || submitting) return;
+        editVersion += 1;
+        $("savedChip").textContent = "Unsaved changes";
         answers[qid] = html;
         wordCounts[qid] = st.words;
         renderDots();
@@ -515,6 +598,7 @@ function renderDots() {
 // Each picture is its own document under the attempt, so the attempt document
 // itself stays a few kilobytes no matter how much the student draws.
 async function uploadImage(qid, meta) {
+  if (finished || submitting) return null;
   if (imageCount >= IMG_MAX_PER_ATTEMPT) {
     toast(`You have reached the limit of ${IMG_MAX_PER_ATTEMPT} diagrams for this paper.`, "warn");
     return null;
@@ -533,6 +617,7 @@ async function uploadImage(qid, meta) {
     toast("The diagram could not be uploaded. Check your connection and try again.", "err");
     return null;
   }
+  if (finished || submitting) return null;
   imageCount += 1;
   safeUpdate({ imageCount, lastSeenAt: serverTimestamp() });
   return meta.id;
@@ -553,12 +638,12 @@ async function loadMyImages() {
 // Timer
 // ---------------------------------------------------------------------------
 function startTimer() {
-  updateTimer();
   timerHandle = setInterval(updateTimer, 1000);
+  updateTimer();
 }
 
 function updateTimer() {
-  const remain = Math.round((deadlineAt - now()) / 1000);
+  const remain = Math.ceil((deadlineAt - now()) / 1000);
   const t = $("timer");
   t.textContent = fmtTime(remain);
   t.classList.toggle("low", remain <= 120);
@@ -573,9 +658,9 @@ function updateTimer() {
 // if the browser is killed outright.
 function startHeartbeat() {
   heartbeatHandle = setInterval(async () => {
-    if (finished) return;
+    if (finished || submitting) return;
     await safeUpdate({ answers, wordCounts, typedChars, lastSeenAt: serverTimestamp() });
-    if (Math.random() < 0.34) await syncClock();
+    if (!finished && !submitting && Math.random() < 0.34) await syncClock();
   }, 20000);
 }
 
@@ -634,7 +719,8 @@ function enableProctoring() {
     if (!paused) document.body.classList.remove("screen-hidden");
     if (needsFullscreen) checkFullscreen();
   });
-  addFocusHandler(window, "beforeunload", beforeUnload);
+  // Keep the warning through a pending submission or a retry.
+  window.addEventListener("beforeunload", beforeUnload);
 }
 
 function addFocusHandler(target, evt, fn) {
@@ -651,7 +737,7 @@ function disableProctoring() {
 }
 
 function beforeUnload(e) {
-  if (submitting || finished) return;
+  if (finished) return;
   e.preventDefault();
   e.returnValue = "";
 }
@@ -753,34 +839,41 @@ function scheduleSave() {
 }
 
 async function safeUpdate(fields, attempts = 4) {
+  if (finished) return false;
+  const version = editVersion;
+  const finalWrite = fields.status === "submitted";
   pendingWrites += 1;
   paintNet();
-  for (let i = 0; i < attempts; i++) {
-    try {
-      await updateDoc(attemptRef, fields);
-      pendingWrites -= 1;
-      paintNet(true);
-      return true;
-    } catch (e) {
-      if (i === attempts - 1) {
-        console.warn("write failed", e);
-        pendingWrites -= 1;
-        paintNet();
-        return false;
+  try {
+    for (let i = 0; i < attempts; i++) {
+      if (finished || (submitting && !finalWrite)) return false;
+      try {
+        await updateDoc(attemptRef, fields);
+        if (fields.answers && version >= savedVersion) {
+          savedVersion = version;
+          if (version === editVersion) $("savedChip").textContent = "Saved " + new Date().toLocaleTimeString();
+        }
+        return true;
+      } catch (e) {
+        if (e.code === "permission-denied") await checkAttempt();
+        if (finished || e.code === "permission-denied" || i === attempts - 1) {
+          if (!finished && fields.answers && version > savedVersion) {
+            $("savedChip").textContent = "Save failed — download a backup";
+          }
+          return false;
+        }
+        await sleep(600 * Math.pow(2, i));
       }
-      await sleep(600 * Math.pow(2, i));
     }
+    return false;
+  } finally {
+    pendingWrites -= 1;
+    paintNet();
   }
-  return false;
 }
 
-function paintNet(justSaved) {
-  $("netChip").classList.toggle("hidden", pendingWrites === 0);
-  if (justSaved) {
-    const chip = $("savedChip");
-    chip.classList.add("flash");
-    setTimeout(() => chip.classList.remove("flash"), 700);
-  }
+function paintNet() {
+  $("netChip").classList.toggle("hidden", finished || pendingWrites === 0);
 }
 
 function persistLocal() {
@@ -846,9 +939,10 @@ function downloadBackup() {
   }, 2000);
 }
 
-async function doSubmit(reason, isRetry = false) {
-  if (submitting) return;
+async function doSubmit(reason) {
+  if (submitting || finished) return;
   submitting = true;
+  freezePaper();
   lastSubmitReason = reason;
   // The student is done: stop watching before the network round trip, so the
   // full-screen exit and focus changes around submitting are never counted.
@@ -856,9 +950,17 @@ async function doSubmit(reason, isRetry = false) {
   clearInterval(timerHandle);
   clearInterval(heartbeatHandle);
   clearTimeout(saveTimer);
-  if (isRetry) $("retryBtn").disabled = true;
   collectAnswers();
 
+  // Firestore queues writes while offline and may leave the promise pending.
+  // Keep the backup available without issuing a second concurrent submit.
+  $("retryBtn").disabled = true;
+  const rescueTimer = setTimeout(() => {
+    if (finished || !submitting) return;
+    $("proctorOverlay").classList.add("hidden");
+    $("retryBtn").textContent = "Waiting for confirmation…";
+    show("rescue");
+  }, 10000);
   const ok = await safeUpdate({
     status: "submitted",
     submittedAt: serverTimestamp(),
@@ -867,21 +969,19 @@ async function doSubmit(reason, isRetry = false) {
     autoSubmitted: reason !== "manual",
     submitReason: reason,
   }, 6);
-
+  clearTimeout(rescueTimer);
+  if (finished) return;
   if (!ok) {
     submitting = false;
-    if (isRetry) $("retryBtn").disabled = false;
+    $("retryBtn").textContent = "Retry submission";
+    $("retryBtn").disabled = false;
     $("proctorOverlay").classList.add("hidden");
     document.body.classList.remove("screen-hidden");
     show("rescue");
     return;
   }
 
-  finished = true;
-  disableProctoring();
-  exitFullscreen();
-  $("proctorOverlay").classList.add("hidden");
-  localStorage.removeItem(LS_KEY);
+  finishAttempt();
 
   paintResult(
     reason === "proctoring" ? "Attempt ended" : "Submitted ✅",

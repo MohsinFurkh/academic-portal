@@ -1,15 +1,22 @@
 import {
-  db, signInAdmin, signOutAdmin, onAdminChange, isAdminUser,
-} from "../quiz/firebase-config.js";
-import {
   collection, query, where, orderBy, onSnapshot, getDocs, doc, getDoc,
-  setDoc, updateDoc, serverTimestamp,
+  writeBatch, runTransaction, updateDoc, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import {
   normalizeExam, totalMarks, parseRoster, parseDomains, escapeHtml,
   sanitizeHtml, hydrateImages, STALE_MS, extraMinutes,
 } from "./common.js";
 import { renderMath } from "./editor.js";
+
+// Links from the faculty dashboard share its isolated, tab-scoped session.
+// Opening the original admin URL continues to use the existing exam login.
+const entry = new URLSearchParams(location.search);
+const fromFaculty = entry.has("assessment") || entry.get("create") === "1";
+const service = fromFaculty ? await import("../faculty/sources.mjs") : await import("../assets/firebase-config.js");
+const {db, isAdminUser} = service;
+const signInAdmin = fromFaculty ? service.login : service.signInAdmin;
+const signOutAdmin = fromFaculty ? service.logout : service.signOutAdmin;
+const onAdminChange = fromFaculty ? service.onUser : service.onAdminChange;
 
 // ---------------------------------------------------------------------------
 // Faculty dashboard for descriptive class tests
@@ -24,6 +31,7 @@ function msg(el, text, kind = "err") {
 }
 
 let monitorUnsub = null;
+let monitorVersion = 0;
 let currentRows = [];
 let currentExam = null;      // { id, ...public doc }
 let currentKey = null;       // { rubric, roster }  — faculty only
@@ -63,6 +71,12 @@ onAdminChange((user) => {
     $("gateView").classList.remove("hidden");
     $("app").classList.add("hidden");
     $("whoAdmin").textContent = "";
+    if (fromFaculty && started) {
+      // Drop the monitor, dialogs and private results before another login.
+      document.documentElement.style.visibility = "hidden";
+      location.reload();
+      return;
+    }
     if (user && user.email && !isAdminUser(user)) {
       msg($("gateMsg"), "That account is not on the faculty list.", "err");
       signOutAdmin();
@@ -91,7 +105,7 @@ function initApp() {
   $("monitorExam").addEventListener("change", startMonitor);
   $("exportBtn").addEventListener("click", exportCsv);
   $("reportBtn").addEventListener("click", downloadAllPapers);
-  $("closeExamBtn").addEventListener("click", closeExam);
+  $("closeExamBtn").addEventListener("click", changeEntry);
   // Delegated: rows are re-rendered on every snapshot.
   $("rows").addEventListener("click", onRowAction);
   $("evalCancel").addEventListener("click", closeEval);
@@ -99,7 +113,11 @@ function initApp() {
   $("evalModal").addEventListener("mousedown", (e) => { if (e.target === $("evalModal")) closeEval(); });
 
   addQuestionRow();
-  loadExamList();
+  const target = entry.get("assessment");
+  loadExamList(target).then(() => {
+    if (target) $("monitorExam").focus();
+  });
+  if (!target && entry.get("create") === "1") $("title").focus();
   setInterval(() => renderRows(currentRows), 15000);   // refresh the "Live" column
 }
 
@@ -264,16 +282,18 @@ async function saveExam() {
     totalQuestions: questions.length,
     maxScore: totalMarks(questions),
     createdAt: Date.now(),
+    draft: $("active").value !== "true",
   };
 
   $("saveExamBtn").disabled = true;
   try {
-    // The faculty-only document goes first: if this write fails, no test is
-    // left half-published for students to open.
-    await setDoc(doc(db, "examKeys", examId), {
+    // An active paper and its private roster must become available together.
+    const batch = writeBatch(db);
+    batch.set(doc(db, "examKeys", examId), {
       rubric, roster, rosterOpen, title, createdAt: Date.now(),
     });
-    await setDoc(doc(db, "exams", examId), publicDoc);
+    batch.set(doc(db, "exams", examId), publicDoc);
+    await batch.commit();
 
     msg($("createMsg"),
       `Test "<b>${escapeHtml(title)}</b>" saved — ${questions.length} question(s), ` +
@@ -301,9 +321,10 @@ async function loadExamList(selectId) {
       return;
     }
     sel.innerHTML = items.map((z) =>
-      `<option value="${z.id}">${escapeHtml(z.title)} ${z.active ? "· ACTIVE" : "· draft"}</option>`).join("");
+      `<option value="${z.id}">${escapeHtml(z.title)} ${z.active ? "· ACTIVE" : z.draft ? "· draft" : z.closedAt ? "· closed" : "· inactive"}</option>`).join("");
     if (selectId) sel.value = selectId;
-    startMonitor();
+    await startMonitor();
+    if (selectId && !sel.value) msg($("monitorMsg"), "That test is unavailable. Select a test from the list.");
   } catch (e) {
     console.error(e);
     sel.innerHTML = `<option value="">Could not load tests</option>`;
@@ -315,6 +336,10 @@ async function loadExamList(selectId) {
 // ---------------------------------------------------------------------------
 async function startMonitor() {
   const examId = $("monitorExam").value;
+  const version = ++monitorVersion;
+  $("closeExamBtn").disabled = true;
+  currentRows = [];
+  renderRows([]);
   if (monitorUnsub) monitorUnsub();
   msg($("monitorMsg"), "");
   currentExam = null;
@@ -326,14 +351,26 @@ async function startMonitor() {
       getDoc(doc(db, "exams", examId)),
       getDoc(doc(db, "examKeys", examId)),
     ]);
+    if (version !== monitorVersion) return;
     currentExam = zSnap.exists() ? { id: examId, ...zSnap.data() } : null;
     currentKey = kSnap.exists() ? kSnap.data() : { rubric: {}, roster: [] };
+    if (currentExam) {
+      const button = $("closeExamBtn");
+      button.textContent = currentExam.active ? "Close test" : currentExam.closedAt ? "Closed" :
+        currentExam.draft ? "Publish draft" : "Open inactive test";
+      button.disabled = !currentExam.active && (!!currentExam.closedAt || !kSnap.exists());
+    }
   } catch (e) {
+    if (version !== monitorVersion) return;
     console.warn("could not load the test", e);
+    msg($("monitorMsg"), "Could not load the paper. Select it again to retry.");
+    return;
   }
 
+  if (version !== monitorVersion) return;
   const q = query(collection(db, "examAttempts"), where("examId", "==", examId));
   monitorUnsub = onSnapshot(q, (snap) => {
+    if (version !== monitorVersion) return;
     currentRows = snap.docs.map((d) => ({ _id: d.id, ...d.data() }));
     currentRows.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     renderRows(currentRows);
@@ -373,16 +410,16 @@ function renderRows(rows) {
       const extraPill = extra ? ` <span class="pill warnpill">+${extra}m</span>` : "";
       const gradedPill = r.graded ? ` <span class="pill done">evaluated</span>` : "";
 
-      // Far more words on the page than keys pressed means the text did not
-      // come from this keyboard. It is evidence to look at, not a verdict.
+      // A large discrepancy is a prompt to review, never an automatic penalty.
       const suspect = words > 40 && keys < words * 2.5;
 
       const actions = [];
+      const resumeState = currentExam?.active ? "" : ' disabled title="This test is closed to entry"';
       if (done) {
         actions.push(`<button class="btn xs" data-act="eval" data-id="${r._id}">Evaluate</button>`);
-        actions.push(`<button class="btn secondary xs" data-act="resume" data-id="${r._id}">Reopen</button>`);
+        actions.push(`<button class="btn secondary xs" data-act="resume"${resumeState} data-id="${r._id}">Reopen</button>`);
       } else {
-        actions.push(`<button class="btn secondary xs" data-act="resume" data-id="${r._id}">Allow resume</button>`);
+        actions.push(`<button class="btn secondary xs" data-act="resume"${resumeState} data-id="${r._id}">Allow resume</button>`);
         actions.push(`<button class="btn danger xs" data-act="submit" data-id="${r._id}">Force submit</button>`);
       }
 
@@ -460,6 +497,9 @@ async function forceSubmit(row) {
 }
 
 async function allowResume(row) {
+  if (!currentExam?.active || currentExam.id !== row.examId) {
+    return msg($("monitorMsg"), "Entry is closed. The paper was left unchanged.", "warn");
+  }
   const who = row.name || row.sapId || "this student";
   const lastSeen = ms(row.lastSeenAt);
   const lostMin = lastSeen ? Math.max(0, Math.round((Date.now() - lastSeen) / 60000)) : 0;
@@ -498,7 +538,17 @@ async function allowResume(row) {
   }
 
   try {
-    await updateDoc(doc(db, "examAttempts", row._id), payload);
+    // Another faculty tab may have closed entry or submitted this paper
+    // while the confirmation dialog was open. Never erase marks in that case.
+    await runTransaction(db, async tx => {
+      const paperRef = doc(db, "examAttempts", row._id);
+      const exam = await tx.get(doc(db, "exams", row.examId));
+      const paper = await tx.get(paperRef);
+      if (!exam.data()?.active || paper.data()?.status !== row.status) {
+        throw new Error("Entry or paper status changed. Refresh the monitor and check again.");
+      }
+      tx.update(paperRef, payload);
+    });
     msg($("monitorMsg"),
       `<b>${escapeHtml(who)}</b> may resume now` +
       (n ? ` with <b>${Math.round(n)} extra minute(s)</b>` : " with no extra time") +
@@ -526,6 +576,9 @@ async function fetchImages(attemptId) {
 }
 
 async function openEval(row) {
+  if (!currentExam?.questions?.length || row.examId !== currentExam.id) {
+    return msg($("monitorMsg"), "Load the complete question paper before grading.");
+  }
   evalRow = row;
   const questions = (currentExam && currentExam.questions) || [];
   const rubric = (currentKey && currentKey.rubric) || {};
@@ -602,7 +655,7 @@ function closeEval() {
 }
 
 async function saveEval() {
-  if (!evalRow) return;
+  if (!evalRow || !currentExam?.questions?.length || evalRow.examId !== currentExam.id) return;
   const marks = {};
   const feedback = {};
   let over = null;
@@ -640,18 +693,31 @@ async function saveEval() {
 }
 
 // ---------------------------------------------------------------------------
-// Close the test
-// ---------------------------------------------------------------------------
-async function closeExam() {
-  const examId = $("monitorExam").value;
-  if (!examId) return;
-  if (!window.confirm("Close this test? Students who have not started will not be able to.")) return;
+// Publish the selected saved draft in place, or stop new admissions. Older
+// records have no draft/closed distinction, so label them explicitly.
+async function changeEntry() {
+  const paper = currentExam;
+  if (!paper || paper.id !== $("monitorExam").value) return;
+  const open = !paper.active;
+  const prompt = open
+    ? `Open “${paper.title}” to students now? This uses the saved questions and roster.`
+    : `Close “${paper.title}” to new students? Papers already in progress are unaffected.`;
+  if (!window.confirm(prompt)) return;
+  const version = monitorVersion;
+  $("closeExamBtn").disabled = true;
   try {
-    await updateDoc(doc(db, "exams", examId), { active: false });
-    msg($("monitorMsg"), "Test closed. Papers already in progress are unaffected.", "ok");
-    await loadExamList(examId);
+    await updateDoc(doc(db, "exams", paper.id), {
+      active: open, draft: false, closedAt: open ? null : serverTimestamp(),
+    });
+    if (version !== monitorVersion) return;
+    await loadExamList(paper.id);
+    if ($("monitorExam").value === paper.id) {
+      msg($("monitorMsg"), open ? "Test open for students." : "Test closed to new students.", "ok");
+    }
   } catch (e) {
-    msg($("monitorMsg"), "Could not close the test: " + escapeHtml(e.message));
+    if (version !== monitorVersion) return;
+    $("closeExamBtn").disabled = false;
+    msg($("monitorMsg"), "Could not update the test: " + escapeHtml(e.message));
   }
 }
 

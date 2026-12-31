@@ -11,55 +11,136 @@
 <body>
   <div class="topbar">
     <h1>Faculty Dashboard</h1>
-    <span class="right">
-      <span id="whoAdmin" class="muted" style="color:#dfe6ec;margin-right:12px"></span>
-      <a href="index.html" style="color:#fff">Student view →</a>
-    </span>
+    <div class="right">
+      <button class="btn secondary sm hidden" id="signOutBtn">Sign out</button>
+    </div>
   </div>
 
-  <div class="wrap wide">
+  <main class="wrap wide">
+    <section id="offlineView" class="card">
+      <h2>Local dashboard</h2>
+      <p>Start the classroom quiz server and open the faculty address shown in its terminal
+        on the same computer. This dashboard is unavailable on the public portal.</p>
+      <div id="serverMsg" role="alert"></div>
+    </section>
 
-    <!-- Plain (non-module) script: this still runs on file://, where modules do not.
-         Without it a file:// visit silently produces a page where nothing works. -->
-    <script>
-      if (location.protocol === "file:") {
-        document.write(
-          '<div class="notice err" style="max-width:640px;margin:40px auto">' +
-          '<b>Open this page over http, not as a file.</b><br>' +
-          'Browsers block JavaScript modules on <code>file://</code>, so every button on ' +
-          'this page is dead. Use the published address ' +
-          '<code>https://mohsinfurkh.github.io/academic-portal/quiz/admin.html</code>, ' +
-          'or run <code>python3 -m http.server 8123</code> in the project folder and open ' +
-          '<code>http://localhost:8123/quiz/admin.html</code>.</div>'
-        );
-      }
-    </script>
-
-    <!-- Sign in -->
-    <section id="gateView" class="card" style="max-width:440px;margin:40px auto">
-      <h2>Faculty Sign-in</h2>
-      <p class="sub">Sign in with your faculty account. Access is enforced by Firestore
-        rules, not by this page.</p>
-      <div id="gateMsg"></div>
-      <label for="email">Email</label>
-      <input type="text" id="email" placeholder="you@example.com" autocomplete="username" />
-      <label for="password">Password</label>
-      <input type="password" id="password" placeholder="Password" autocomplete="current-password" />
-      <button class="btn block" id="gateBtn" style="margin-top:16px">Sign in</button>
+    <section id="gateView" class="card hidden" style="max-width:440px;margin:40px auto">
+      <h2>Faculty sign-in</h2>
+      <p class="sub">Use the passphrase shown in the terminal when you started the quiz server.
+        Keep it off the projector.</p>
+      <div id="gateMsg" role="alert"></div>
+      <form id="signInForm" autocomplete="off" method="post">
+        <label for="password">Server passphrase</label>
+        <input type="password" id="password" autocomplete="off" required disabled />
+        <button class="btn block" type="submit" id="gateBtn" style="margin-top:16px">Sign in</button>
+      </form>
     </section>
 
     <div id="app" class="hidden">
-
-      <!-- Create quiz -->
-      <section class="card">
-        <h2>Create / Update a Quiz</h2>
-        <p class="sub">
-          Write the questions here, or upload a questions JSON to fill the form and check
-          it before saving. Correct answers are stored in a separate faculty-only
-          document — students never receive them.
+      <section id="monitor" class="card">
+        <div class="row" style="align-items:center;justify-content:space-between">
+          <h2>Live monitor</h2>
+          <button class="btn secondary sm" id="newQuizBtn">Create a quiz ↓</button>
+        </div>
+        <p style="overflow-wrap:anywhere">Student address &nbsp; <b id="studentUrl" class="mono"></b>
+          <span id="localOnly" class="pill live hidden">This computer only</span>
         </p>
-        <div id="createMsg"></div>
 
+        <label for="monitorQuiz">Quiz</label>
+        <select id="monitorQuiz"><option value="">Loading…</option></select>
+        <div id="connectionMsg" role="status"></div>
+        <div id="monitorMsg" role="status"></div>
+        <div id="monitorDetail" class="hidden">
+          <div class="row" style="align-items:center;gap:8px;margin:14px 0">
+            <button class="btn sm" id="ticketsBtn">Download admission slips</button>
+            <button class="btn secondary sm" id="replaceBtn">Replace a code</button>
+            <button class="btn secondary sm" id="reportBtn">Download all attempts</button>
+            <button class="btn secondary sm" id="exportBtn">Export CSV</button>
+            <button class="btn secondary sm" id="facultyBtn">Export for faculty dashboard</button>
+            <button class="btn secondary sm hidden" id="entryBtn">Lock entry</button>
+            <button class="btn sm" id="activeBtn">Open quiz</button>
+          </div>
+          <p class="sub">Print the private slips and give each student their own code after checking ID.
+            Use <b>Lock entry</b> to stop new arrivals while current students finish.
+            <b>Closing the quiz ends all remaining attempts immediately.</b> The server grades the
+            last saved answers for students who started. Students still reading are marked “Never started”.</p>
+          <p class="sub" id="syncInfo"></p>
+          <div class="stat-grid" style="margin:14px 0">
+            <div class="stat">
+              <div class="n" id="sTotal">0</div>
+              <div class="l">Joined / roster</div>
+            </div>
+            <div class="stat">
+              <div class="n" id="sUnjoined">0</div>
+              <div class="l">Never joined</div>
+            </div>
+            <div class="stat">
+              <div class="n" id="sLive">0</div>
+              <div class="l">Reading or answering</div>
+            </div>
+            <div class="stat">
+              <div class="n" id="sNeverStarted">0</div>
+              <div class="l">Never started</div>
+            </div>
+            <div class="stat">
+              <div class="n" id="sDone">0</div>
+              <div class="l">Submitted</div>
+            </div>
+            <div class="stat">
+              <div class="n" id="sAvg">–</div>
+              <div class="l">Avg submitted score</div>
+            </div>
+            <div class="stat">
+              <div class="n" id="sFlag">0</div>
+              <div class="l">With violations</div>
+            </div>
+            <div class="stat">
+              <div class="n" id="sStale">0</div>
+              <div class="l">Not responding</div>
+            </div>
+          </div>
+
+          <details id="unjoinedDetails" class="hidden">
+            <summary>Show SAP IDs that have not joined</summary>
+            <p id="unjoinedIds" class="mono"></p>
+          </details>
+          <p id="reviewNotice" class="notice warn hidden">Review students marked “Never started”.
+            They signed in but never opened the paper. Their marks are blank and excluded from the average.</p>
+          <div style="overflow-x:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>SAP ID</th>
+                  <th>Status</th>
+                  <th class="right-align">Violations</th>
+                  <th>Last event</th>
+                  <th class="right-align">Answered</th>
+                  <th class="right-align">Score</th>
+                  <th>Started</th>
+                  <th>Submitted</th>
+                  <th>Live</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="rows">
+                <tr>
+                  <td colspan="11" class="muted">Select a quiz to monitor.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="sub" style="margin:12px 0 0">A stale connection means the browser has not checked
+            in for a minute. Verify the student in person before issuing a replacement code.
+            Focus events alone cannot establish cheating.</p>
+        </div>
+      </section>
+
+      <details class="card" id="builder">
+        <summary style="cursor:pointer;font-size:1.25rem;font-weight:600">Create a quiz</summary>
+        <p class="sub">Write or import questions, review the answers, then add your roster.
+          Each save creates a separate quiz. To open a saved draft, select it in the monitor above.</p>
+        <div id="createMsg" role="status"></div>
         <label for="jsonFile">Questions JSON (optional — fills the questions below)</label>
         <input type="file" id="jsonFile" accept="application/json,.json" />
         <div id="jsonInfo" class="sub">
@@ -69,32 +150,32 @@
         </div>
 
         <label for="title">Quiz title</label>
-        <input type="text" id="title" placeholder="e.g. CSEG3060 Quiz 1 — Unit I" />
+        <input type="text" id="title" maxlength="200" required placeholder="e.g. CSEG3060 Quiz 1 — Unit I" />
 
         <label for="instructions">Instructions shown before the quiz starts</label>
-        <textarea id="instructions" rows="2"
+        <textarea id="instructions" maxlength="10000" rows="2"
           placeholder="e.g. Attempt all questions. Each question has exactly one correct option."></textarea>
 
         <div class="row">
           <div class="col">
             <label for="duration">Duration (minutes)</label>
-            <input type="number" id="duration" value="20" min="1" />
+            <input type="number" id="duration" value="20" min="1" max="360" required />
           </div>
           <div class="col">
             <label for="marks">Marks per question</label>
-            <input type="number" id="marks" value="1" min="0" step="0.5" />
+            <input type="number" id="marks" value="1" min="0.01" max="1000" step="0.01" required />
           </div>
           <div class="col">
             <label for="negative">Negative marks (wrong)</label>
-            <input type="number" id="negative" value="0" min="0" step="0.25" />
+            <input type="number" id="negative" value="0" min="0" max="1000" step="0.01" required />
           </div>
           <div class="col">
-            <label for="maxViolations">Violations allowed</label>
-            <input type="number" id="maxViolations" value="3" min="1" max="10" />
+            <label for="maxViolations">Submit on violation no.</label>
+            <input type="number" id="maxViolations" value="3" min="1" max="10" required />
           </div>
           <div class="col">
             <label for="readingMinutes">Reading time (min)</label>
-            <input type="number" id="readingMinutes" value="2" min="0" max="30" />
+            <input type="number" id="readingMinutes" value="2" min="0" max="30" required />
           </div>
         </div>
 
@@ -102,7 +183,7 @@
           <div class="col">
             <label for="active">Status</label>
             <select id="active">
-              <option value="false">Draft / closed</option>
+              <option value="false">Draft</option>
               <option value="true">Active (students can take it)</option>
             </select>
           </div>
@@ -122,90 +203,22 @@
         <button class="btn secondary sm" id="addQBtn">+ Add question</button>
         <span class="sub" id="qTotals" style="margin-left:12px"></span>
 
-        <label for="roster" style="margin-top:20px">Allowed SAP IDs (roster)</label>
+        <label for="roster" style="margin-top:20px">Allowed SAP IDs (one column, no header)</label>
         <textarea id="roster" rows="4" placeholder="Paste SAP IDs — separated by spaces, commas or new lines.&#10;500098765  500098766  500098767"></textarea>
         <div class="sub" id="rosterInfo">No roster loaded — <b>the quiz cannot be saved without one</b>.</div>
         <input type="file" id="rosterFile" accept=".txt,.csv,text/plain,text/csv" />
 
-        <button class="btn block" id="saveQuizBtn" style="margin-top:18px" disabled>Save Quiz</button>
-      </section>
-
-      <!-- Monitor -->
-      <section class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-          <h2 style="margin:0">Live Monitor</h2>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-            <select id="monitorQuiz" style="width:auto"></select>
-            <button class="btn sm" id="gradeBtn">Grade all attempts</button>
-            <button class="btn secondary sm" id="reportBtn">Download all attempts</button>
-            <button class="btn secondary sm" id="exportBtn">Export CSV</button>
-            <button class="btn secondary sm" id="closeQuizBtn">Close quiz</button>
-          </div>
-        </div>
-        <p class="sub">Live while students take the quiz. Grading runs here, after the quiz —
-          answers are never graded in the student's browser. <b>Download all attempts</b> saves
-          every student's full answer sheet for this quiz as one file you can open, keep or
-          print. A <b>stale</b> student has not
-          checked in for a minute: use <b>Allow resume</b> to let them back in (on any
-          device, with extra time if you grant it) or <b>Force submit</b> to close the
-          attempt as it stands so it can be graded.</p>
-        <div id="monitorMsg"></div>
-
-        <div class="stat-grid" style="margin:14px 0">
-          <div class="stat">
-            <div class="n" id="sTotal">0</div>
-            <div class="l">Students</div>
-          </div>
-          <div class="stat">
-            <div class="n" id="sLive">0</div>
-            <div class="l">In progress</div>
-          </div>
-          <div class="stat">
-            <div class="n" id="sDone">0</div>
-            <div class="l">Submitted</div>
-          </div>
-          <div class="stat">
-            <div class="n" id="sAvg">–</div>
-            <div class="l">Avg score</div>
-          </div>
-          <div class="stat">
-            <div class="n" id="sFlag">0</div>
-            <div class="l">Flagged (violations)</div>
-          </div>
-          <div class="stat">
-            <div class="n" id="sStale">0</div>
-            <div class="l">Not responding</div>
-          </div>
-        </div>
-
-        <div style="overflow-x:auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>SAP ID</th>
-                <th>Status</th>
-                <th class="right-align">Violations</th>
-                <th>Last event</th>
-                <th class="right-align">Answered</th>
-                <th class="right-align">Score</th>
-                <th>Started</th>
-                <th>Submitted</th>
-                <th>Live</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="rows">
-              <tr>
-                <td colspan="11" class="muted">Select a quiz to monitor.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
+        <button class="btn block" id="saveQuizBtn" style="margin-top:18px" disabled>Save as a new quiz</button>
+      </details>
+      <dialog id="codeDialog" class="card" style="max-width:min(430px,95vw);margin:auto">
+        <h2>Private replacement code</h2>
+        <p id="codeFor"></p>
+        <p id="replacementCode" class="mono" style="font-size:1.6rem;font-weight:700;letter-spacing:.1em"></p>
+        <p>Give this code only to the student shown above. Their previous code and session are invalid.</p>
+        <button id="hideCodeBtn" class="btn block">Hide code</button>
+      </dialog>
     </div>
-  </div>
+  </main>
 
   <script type="module" src="admin.js"></script>
 </body>

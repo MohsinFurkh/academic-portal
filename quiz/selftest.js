@@ -1,10 +1,9 @@
 // ---------------------------------------------------------------------------
-// Offline self-test. No Firebase. Open quiz/selftest.html to run.
+// Browser utility checks. No network or database access.
 // ---------------------------------------------------------------------------
 import {
-  normalizeQuestions, splitKey, mergeKey, parseRoster,
-  gradeQuestion, gradeAttempt, shuffle, safeId, fmtTime,
-  seededShuffle, displayOptions, readingSeconds, extraMinutes, attemptMinutes,
+  normalizeQuestions, parseRoster, fmtTime, seededShuffle, displayOptions, extraMinutes,
+  bindResponseControls, rosterResults,
 } from "./common.js";
 import { createProctor, VIOLATION_DEBOUNCE_MS, GRACE_TAIL_MS } from "./proctor.js";
 
@@ -54,47 +53,6 @@ check("Format B: index converted to a key", eq(qb[0].correct, ["2"]));
 check("Re-normalising an already-normal question is stable",
   eq(normalizeQuestions(qa), qa));
 
-// --- the security-critical split -----------------------------------------
-group("Answer key is stripped from the student document");
-const withExpl = normalizeQuestions({
-  questions: [{
-    id: 9, question: "Leaky?", options: { A: "a", B: "b" }, correct_answer: "A",
-    explanation: "SECRET-GIVES-AWAY-THE-ANSWER",
-  }],
-});
-const { publicQuestions, correct, explanations } = splitKey(qa);
-const publicJson = JSON.stringify(publicQuestions);
-check("No 'correct' field survives in the public questions",
-  !publicJson.includes("correct"));
-check("Explanations never reach the student document",
-  !JSON.stringify(splitKey(withExpl).publicQuestions).includes("SECRET-GIVES-AWAY-THE-ANSWER"));
-check("Explanations are preserved on the faculty side",
-  splitKey(withExpl).explanations["9"] === "SECRET-GIVES-AWAY-THE-ANSWER");
-check("Correct answer values are not leaked anywhere in the public JSON",
-  publicQuestions.every((q) => !("correct" in q)));
-check("Public questions keep id, text and options",
-  publicQuestions[0].id === "1" && publicQuestions[0].options.length === 3);
-check("Key document maps every question id", eq(Object.keys(correct), ["1", "2"]));
-const merged = mergeKey(publicQuestions, correct);
-check("mergeKey restores a gradable set for the dashboard",
-  eq(merged[1].correct, ["A", "C"]) && merged[1].options.length === 3);
-
-// --- grading --------------------------------------------------------------
-group("Grading");
-check("Exact single answer scores full marks", gradeQuestion(qa[0], ["B"], 1, 0) === 1);
-check("Wrong single answer scores zero", gradeQuestion(qa[0], ["A"], 1, 0) === 0);
-check("Unanswered is never negative", gradeQuestion(qa[0], [], 1, 0.25) === 0);
-check("Wrong answer applies negative marking", gradeQuestion(qa[0], ["A"], 1, 0.25) === -0.25);
-check("Multi: exact set scores full", gradeQuestion(qa[1], ["C", "A"], 1, 0) === 1);
-check("Multi: partial set scores zero", gradeQuestion(qa[1], ["A"], 1, 0) === 0);
-check("Multi: superset scores zero", gradeQuestion(qa[1], ["A", "B", "C"], 1, 0) === 0);
-
-const attempt = gradeAttempt(qa, { "1": ["B"], "2": ["A"] }, 1, 0);
-check("Attempt total adds up", attempt.score === 1 && attempt.maxScore === 2);
-check("Correct count counts only full marks", attempt.correctCount === 1);
-const empty = gradeAttempt(qa, {}, 1, 0.5);
-check("Blank paper scores zero, not negative", empty.score === 0);
-
 // --- roster ---------------------------------------------------------------
 group("Roster parsing");
 check("Splits on spaces, commas and newlines",
@@ -103,37 +61,54 @@ check("Splits on spaces, commas and newlines",
 check("Removes duplicates", parseRoster("5001 5001 5002").length === 2);
 check("Empty input gives an empty roster", parseRoster("  \n ").length === 0);
 
+group("Roster and marks");
+{
+  const closed = { sapId: "010", name: "A", status: "submitted", startedAt: null,
+    score: 0, maxScore: 10, correctCount: 0, receipt: "retained" };
+  const rows = [closed, { ...closed, sapId: "020", name: "B", startedAt: 50 },
+    { ...closed, sapId: "030", name: "C", startedAt: 50, score: 8 },
+    { sapId: "040", name: "D", status: "reading" },
+    { sapId: "050", name: "E", status: "in-progress", startedAt: 60 }];
+  const results = rosterResults({ rows, unjoined: ["060"] });
+  check("Joined, missing, reading, in progress and completed reconcile",
+    results.all.length === 6 && results.joined.length === 5 && results.active === 2 &&
+    results.neverStarted === 1 && results.submitted === 2 && results.all[5].status === "never-joined");
+  check("A genuine zero counts while a closed reading session has no mark",
+    results.average === "4.00" && results.all[1].score === 0 &&
+    results.all[0].score === null && results.all[0].correctCount === null &&
+    results.all[0].maxScore === null && results.all[0].status === "never-started");
+  check("Original records and receipts survive reporting",
+    closed.status === "submitted" && closed.score === 0 && results.all[0].receipt === "retained");
+  check("A roster without submissions has no average",
+    rosterResults({ rows: [closed], unjoined: ["020"] }).average === "–");
+}
+
+group("Clear response");
+for (const type of ["radio", "checkbox"]) {
+  const card = document.createElement("div");
+  const dot = document.createElement("button");
+  const changes = [];
+  card.innerHTML = `<label><input type="${type}" name="q" value="A" checked></label>
+    <label><input type="${type}" name="q" value="B" ${type === "checkbox" ? "checked" : ""}></label>`;
+  bindResponseControls(card, dot, 3, selection => changes.push(selection));
+  const clear = card.querySelector("button");
+  check(`Restored ${type} selection is clearable without an initial save`,
+    !clear.disabled && dot.classList.contains("answered") && !changes.length);
+  clear.click();
+  check(`Clearing ${type} saves a blank once and updates progress`,
+    eq(changes, [[]]) && !card.querySelector("input:checked, .checked") &&
+    clear.disabled && !dot.classList.contains("answered"));
+  const input = card.querySelector("input");
+  input.checked = true;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  check(`A student can answer again after clearing ${type}`,
+    eq(changes, [[], ["A"]]) && !clear.disabled && dot.classList.contains("answered"));
+}
+
 // --- misc helpers ---------------------------------------------------------
 group("Helpers");
-check("safeId strips characters Firestore rejects", safeId("500/098 765") === "500_098_765");
 check("Timer formats mm:ss", fmtTime(95) === "01:35");
 check("Timer clamps negative time to 00:00", fmtTime(-5) === "00:00");
-const src = [1, 2, 3, 4, 5];
-const sh = shuffle(src);
-check("shuffle does not mutate the source", eq(src, [1, 2, 3, 4, 5]));
-check("shuffle keeps every element", eq([...sh].sort(), [1, 2, 3, 4, 5]));
-
-// --- reading gate ---------------------------------------------------------
-group("Compulsory reading time");
-check("Defaults to 2 minutes when the quiz says nothing", readingSeconds({}) === 120);
-check("Honours a quiz-specific reading time", readingSeconds({ readingMinutes: 3 }) === 180);
-check("readingMinutes: 0 removes the gate", readingSeconds({ readingMinutes: 0 }) === 0);
-check("A string value from a form input still works",
-  readingSeconds({ readingMinutes: "7" }) === 420);
-check("Nonsense values fall back to 2 minutes, never to 0",
-  readingSeconds({ readingMinutes: "abc" }) === 120 &&
-  readingSeconds({ readingMinutes: -4 }) === 120);
-check("Fractional minutes are supported for a quick dry run",
-  readingSeconds({ readingMinutes: 0.5 }) === 30);
-
-// --- faculty-granted extra time -------------------------------------------
-group("Resume after a disconnection");
-check("No grant means the plain quiz duration",
-  attemptMinutes({ durationMinutes: 20 }, { durationMinutes: 20 }) === 20);
-check("Granted minutes are added to the attempt's own duration",
-  attemptMinutes({ durationMinutes: 20 }, { durationMinutes: 20, extraMinutes: 7 }) === 27);
-check("The attempt's stored duration wins over the quiz's current one",
-  attemptMinutes({ durationMinutes: 45 }, { durationMinutes: 20 }) === 20);
 check("Junk and negative grants are ignored",
   extraMinutes({ extraMinutes: "abc" }) === 0 &&
   extraMinutes({ extraMinutes: -5 }) === 0 &&
@@ -291,7 +266,6 @@ group("Option shuffling (anti copy-from-neighbour)");
 
   const a1 = displayOptions(q, "quiz__500001");
   const a2 = displayOptions(q, "quiz__500001");
-  const b1 = displayOptions(q, "quiz__500002");
 
   check("Same student sees the same order on every render (resume-safe)",
     eq(a1.map((o) => o.key), a2.map((o) => o.key)));
@@ -318,114 +292,15 @@ group("Option shuffling (anti copy-from-neighbour)");
   })[0];
   check("shuffleOptions:false keeps the authored order (numeric/ordinal answers)",
     eq(displayOptions(fixedQ, "quiz__500001").map((o) => o.key), ["A", "B", "C", "D"]));
-  check("The flag survives the public/key split",
-    splitKey([fixedQ]).publicQuestions[0].shuffleOptions === false);
-
   check("seededShuffle is deterministic for a given seed",
     eq(seededShuffle([1, 2, 3, 4, 5], "x"), seededShuffle([1, 2, 3, 4, 5], "x")));
   check("seededShuffle does not mutate its input",
     eq((() => { const src = [1, 2, 3]; seededShuffle(src, "s"); return src; })(), [1, 2, 3]));
 }
 
-// --- the real quiz files --------------------------------------------------
-const QUIZ_FILES = [
-  ["Set A · CCVT", "../Research%20Methodology/Tests/CSEG3060_Quiz1_UnitI.json"],
-  ["Set B · Full Stack AI", "../Research%20Methodology/Tests/CSEG3060_Quiz1_UnitI_FSAI.json"],
-];
-const loaded = {};
-
-for (const [label, path] of QUIZ_FILES) {
-  group(`Quiz 1 — ${label}`);
-  try {
-    const res = await fetch(path);
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const raw = await res.json();
-    const qs = normalizeQuestions(raw);
-    loaded[label] = qs;
-
-    check("Loads and normalises to 25 questions", qs.length === 25,
-      `got ${qs.length}`);
-    check("Every question has exactly 4 options",
-      qs.every((q) => q.options.length === 4));
-    check("Every question has exactly one correct answer recorded",
-      qs.every((q) => q.correct.length === 1));
-    check("Every correct answer refers to an option that exists",
-      qs.every((q) => q.options.some((o) => o.key === q.correct[0])));
-    check("Every question carries an explanation for the post-quiz walkthrough",
-      qs.every((q) => q.explanation && q.explanation.length > 40));
-    check("Question ids are unique", new Set(qs.map((q) => q.id)).size === qs.length);
-    check("All eight Unit I lectures are covered",
-      new Set(qs.map((q) => q.topic.split(" — ")[0])).size === 8,
-      [...new Set(qs.map((q) => q.topic.split(" — ")[0]))].join(" "));
-
-    const { publicQuestions, correct, explanations } = splitKey(qs);
-    const pub = JSON.stringify(publicQuestions);
-    check("No answer key leaks into the student document",
-      !pub.includes('"correct"') && publicQuestions.every((q) => !("correct" in q)));
-    check("No explanation leaks into the student document",
-      qs.every((q) => !pub.includes(q.explanation.slice(0, 40))));
-    check("Key document covers all 25 questions", Object.keys(correct).length === 25);
-    check("Explanations retained for faculty", Object.keys(explanations).length === 25);
-
-    // A perfect paper and a blank paper, graded end to end.
-    const perfect = {};
-    qs.forEach((q) => { perfect[q.id] = q.correct.slice(); });
-    const full = gradeAttempt(mergeKey(publicQuestions, correct), perfect, 0.4, 0);
-    check("A perfect paper scores exactly 10 at 0.4/question",
-      Math.abs(full.score - 10) < 1e-9 && full.correctCount === 25, `scored ${full.score}`);
-    const blank = gradeAttempt(mergeKey(publicQuestions, correct), {}, 0.4, 0);
-    check("A blank paper scores 0", blank.score === 0 && blank.maxScore === 10);
-
-    check("At least 20 questions have their options reordered per student",
-      qs.filter((q) => q.shuffleOptions !== false).length >= 20,
-      `only ${qs.filter((q) => q.shuffleOptions !== false).length}`);
-
-    const spread = {};
-    qs.forEach((q) => { spread[q.correct[0]] = (spread[q.correct[0]] || 0) + 1; });
-    document.getElementById("results").insertAdjacentHTML("beforeend",
-      `<div class="t-row"><span class="st">INFO</span><span>${label}: authored key spread ` +
-      `${JSON.stringify(spread)} — neutralised at run time by per-student option order.</span></div>`);
-  } catch (e) {
-    check(`${label} JSON loads`, false, e.message +
-      " (serve the site over http — this check cannot run from file://)");
-  }
-}
-
-// --- the two sets must not overlap ---------------------------------------
-group("Set A vs Set B (different sittings, 25 and 26 August)");
-{
-  const a = loaded["Set A · CCVT"], b = loaded["Set B · Full Stack AI"];
-  if (a && b) {
-    const norm = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
-    const aq = new Set(a.map((q) => norm(q.question)));
-    const shared = b.filter((q) => aq.has(norm(q.question)));
-    check("No question text is reused between the two sets", shared.length === 0,
-      `${shared.length} shared`);
-
-    // Short options are shared technical vocabulary — "Internal", "External",
-    // "Problem → Question" — which both sets must be free to use. Only longer
-    // option prose would indicate a question was actually copied across.
-    const LONG = 30;
-    const aOpts = new Set(
-      a.flatMap((q) => q.options.map((o) => norm(o.text))).filter((t) => t.length > LONG));
-    const sharedOpts = b.flatMap((q) => q.options.map((o) => norm(o.text)))
-      .filter((t) => t.length > LONG && aOpts.has(t));
-    check("No option prose is copied between the sets", sharedOpts.length === 0,
-      `${sharedOpts.length} shared: ${sharedOpts.slice(0, 2).join(" | ")}`);
-
-    const count = (qs) => qs.reduce((m, q) => {
-      const k = q.topic.split(" — ")[0]; m[k] = (m[k] || 0) + 1; return m;
-    }, {});
-    check("Both sets weight the eight lectures identically (fair across batches)",
-      eq(count(a), count(b)), `${JSON.stringify(count(a))} vs ${JSON.stringify(count(b))}`);
-  } else {
-    check("Both quiz sets loaded for comparison", false, "one or both files missing");
-  }
-}
-
 // --- summary --------------------------------------------------------------
 const s = document.getElementById("summary");
 s.className = "notice " + (fail === 0 ? "ok" : "err");
 s.innerHTML = fail === 0
-  ? `<b>All ${pass} checks passed.</b> Grading, answer-key separation, roster handling and the proctoring engine behave correctly on this machine.`
+  ? `<b>All ${pass} checks passed.</b> The import, display, roster and proctoring checks passed. Run the Python tests for the server.`
   : `<b>${fail} check(s) failed</b> out of ${pass + fail}. Do not run the quiz until these are fixed.`;

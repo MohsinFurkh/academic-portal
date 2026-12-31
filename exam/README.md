@@ -5,15 +5,15 @@ A written/subjective class test that runs on this static site (GitHub Pages) wit
 toolbar with symbols, equations and uploaded diagrams; you watch them live and mark
 the papers in the same dashboard.
 
-It is the subjective counterpart to [`../quiz/`](../quiz/README.md) and shares that
-system's Firebase project, faculty account and proctoring ideas — but the collections,
-the rules and the proctor are separate, so the two never interfere.
+Descriptive tests share a Firebase project and faculty account with
+[assignments](../assignment/README.md). The [classroom quiz](../quiz/README.md)
+runs independently on a local server.
 
 | | MCQ quiz (`../quiz/`) | Descriptive test (this folder) |
 |---|---|---|
 | Answers | pick an option | typed prose, tables, equations, diagrams |
 | Grading | automatic | manual, per question, in the dashboard |
-| Collections | `quizzes`, `quizKeys`, `attempts` | `exams`, `examKeys`, `examAttempts` |
+| Storage | Local SQLite | `exams`, `examKeys`, `examAttempts` |
 | Text entry | none | rich editor with an internal-only clipboard |
 
 ---
@@ -28,7 +28,7 @@ the rules and the proctor are separate, so the two never interfere.
 | **Screen blanking** | The paper is blurred the instant focus is lost, so a screenshot or screen-share taken while switching away captures nothing. |
 | **Paste is dead** | Every route text can take into the answer box — Ctrl+V, right-click paste, middle-click paste, drag-and-drop, autofill, `insertReplacementText` — is blocked and counted. Nothing written in another window can reach the paper. |
 | **Internal clipboard** | Cut/copy/paste still work **inside** the exam, served from a JavaScript variable. The system clipboard is never read or written, so text cannot travel in or out. Students can still restructure their own answers. |
-| **Keystroke telemetry** | Printable keystrokes are counted and stored next to the word count. A paper with 600 words and 200 keystrokes did not come from that keyboard; the dashboard flags it with ⚑. |
+| **Keystroke telemetry** | Printable keystrokes are counted and stored next to the word count. The dashboard flags large differences for faculty review. Counts alone cannot establish misconduct. |
 | **Selection fenced** | Text can only be selected inside an answer box, so the question paper itself cannot be swept up and dragged elsewhere. |
 | **Dialogs the page opens** | The table sizer, symbol palette, equation box and drawing pad are drawn inside the page, so they cost no focus and can never be a violation. The one unavoidable exception — the operating system's file chooser — opens a *grace window*: the focus loss is excused, but it is logged with its reason, it is time-boxed, and it ends the instant focus returns. |
 | **Input blocking** | Right-click, printing, F12, Ctrl+Shift+I/J/C/K, Ctrl+U/S/P/F, Ctrl+T/N/W/O/H. Ctrl+B/I/U/Z/Y stay with the editor, because the student needs them. |
@@ -36,8 +36,8 @@ the rules and the proctor are separate, so the two never interfere.
 | **Model answers never leave the server** | The marking scheme lives in `examKeys/{id}`, which students cannot read. |
 | **Roster restriction** | Only SAP IDs you upload can start (can be switched off deliberately for an invigilated room). |
 | **Identity on record** | Name, SAP ID, mobile and college email are captured before the paper opens, with the email restricted to the domains you set. |
-| **Server clock** | The countdown comes from Firestore's server timestamp and is re-synced during the test, so changing the device clock does not buy time. |
-| **Reliability** | Autosave ~1 s after each keystroke plus a 20 s heartbeat, retry-with-backoff on every write, resume after refresh/disconnect with the original time remaining, and a downloadable self-contained answer paper if submission ever fails. |
+| **Server clock** | The page calculates remaining time from the server start timestamp, resynchronises during the test, and listens for extra time. |
+| **Reliability** | Autosave after a pause of about one second, a 20 s heartbeat, retries for transient failures, resume from saved work while entry is open, and a downloadable backup while submission is unconfirmed. |
 | **Faculty rescue** | A student knocked offline can be put back in from the dashboard — on any device, with extra minutes — or have their paper closed for marking as it stands. |
 
 ### What it honestly cannot do
@@ -67,85 +67,26 @@ legitimate student can lose focus or hit Ctrl+V out of habit once.
 
 ## One-time setup
 
-The Firebase project, the Anonymous/Email sign-in methods and the faculty account are
-**already set up** for `../quiz/`. This folder reuses all of them — it even imports
-[`../quiz/firebase-config.js`](../quiz/firebase-config.js), so there is only one copy of
-the keys and one faculty allow-list.
-
-The only new step is the rules.
+Use the shared [Firebase configuration](../assets/firebase-config.js) for descriptive
+tests and assignments. For a new project, create Firestore, enable Anonymous and
+Email/Password sign-in in Firebase Authentication, and create a faculty account.
+Set the project configuration and `ADMIN_EMAILS` in the shared file and match
+the faculty email in `isAdmin()` in [the rules](../firestore.rules).
 
 > **The complete ruleset for this Firebase project is [`../firestore.rules`](../firestore.rules).**
-> It covers the MCQ quiz *and* these descriptive tests. Firestore replaces the entire
-> ruleset on every publish, so never paste one system's block on its own — publish the
-> whole file or you will delete the other system's rules.
+> It covers descriptive tests, assignments and read-only faculty access to historical
+> MCQ records. Firestore replaces the entire ruleset on every publish. Always publish
+> the whole file.
 
 Firestore → **Rules** → replace everything with the contents of
 [`../firestore.rules`](../firestore.rules) → **Publish**.
 
-The part that is new for descriptive tests is reproduced below, so you can see what it
-does without opening the file. `isAdmin()` is the same function the quiz rules already
-use.
-
-```
-    // Roster check, read server-side. `rosterOpen` is the deliberate escape
-    // hatch for an invigilated room where no roster was prepared.
-    function examRosterOk(examId, sapId) {
-      return exists(/databases/$(database)/documents/examKeys/$(examId))
-             && (get(/databases/$(database)/documents/examKeys/$(examId))
-                   .data.get('rosterOpen', false) == true
-                 || get(/databases/$(database)/documents/examKeys/$(examId))
-                      .data.get('roster', []).hasAny([sapId]));
-    }
-
-    // Public: the question paper. No model answers, no marking scheme.
-    match /exams/{examId} {
-      allow read:  if request.auth != null;
-      allow write: if isAdmin();
-    }
-
-    // Marking scheme + roster. Faculty only — never readable by a student.
-    match /examKeys/{examId} {
-      allow read, write: if isAdmin();
-    }
-
-    match /examAttempts/{attemptId} {
-      // ... get / list / create / claimResume / update / delete, mirroring the
-      // quiz attempt rules — see ../firestore.rules for the full block.
-
-      // While writing, a student may only touch these fields. Note what is
-      // absent: `marks`, `feedback`, `score` and `graded`, so evaluation can
-      // only ever come from the dashboard.
-      //     ['answers', 'wordCounts', 'order', 'typedChars', 'pasteAttempts',
-      //      'imageCount', 'violations', 'violationLog', 'eventLog',
-      //      'lastSeenAt', 'status', 'submittedAt', 'autoSubmitted',
-      //      'submitReason']
-
-      // Uploaded diagrams: one document per picture. Ownership is read from the
-      // parent attempt, which is what carries the pictures across when a granted
-      // resume moves the paper to a new device.
-      match /images/{imageId} {
-        function paper() {
-          return get(/databases/$(database)/documents/examAttempts/$(attemptId)).data;
-        }
-        allow read: if isAdmin()
-                    || (request.auth != null && paper().uid == request.auth.uid);
-        allow create: if request.auth != null
-                      && request.resource.data.uid == request.auth.uid
-                      && paper().uid == request.auth.uid
-                      && paper().status == 'in-progress'
-                      && request.resource.data.dataUrl is string
-                      && request.resource.data.dataUrl.size() < 640000;
-        // A submitted diagram is evidence: the student cannot swap or delete it.
-        allow update, delete: if isAdmin();
-      }
-    }
-```
-
-Note what the update rule enforces: a student can write answers and *increase* their
-violation count, but cannot decrease it, cannot write a score or per-question marks,
-cannot alter their start time, and cannot edit a paper after submitting. Extra time
-(`extraMinutes`) and the resume grant (`resumeAllowed`) are outside the list a student
-may write, so only the dashboard can issue them.
+Signed-in users can read active papers. Drafts, closed papers, rosters and marking
+keys are restricted to faculty. The roster is checked when a student starts a paper.
+The start time must be a server timestamp. Closing entry blocks new attempts, including
+students who were still reading the instructions. Students already writing can finish.
+The page runs the countdown using the server time. The rules protect scores, the
+start time and submitted work, but do not independently enforce the countdown.
 
 **No Cloud Storage is needed.** Diagrams are compressed in the browser and stored as
 documents in Firestore, so there is nothing else to enable or configure.
@@ -156,7 +97,7 @@ documents in Firestore, so there is nothing else to enable or configure.
 
 **Before the class**
 
-1. Open `exam/admin.html` and sign in with the same faculty account as the quiz.
+1. Open `exam/admin.html` and sign in with the same faculty account as assignments.
 2. Write the questions in the builder — question text, marks, optional word guidance,
    and whether that question accepts diagrams. Or upload a JSON file
    ([`sample-exam.json`](sample-exam.json) is a working example) and edit what it fills in.
@@ -166,11 +107,14 @@ documents in Firestore, so there is nothing else to enable or configure.
    default; `0` removes it), violations allowed, and the **allowed email domains**.
 5. Paste the **roster** of SAP IDs (or upload a `.txt`/`.csv`). Saving is blocked without
    one unless you deliberately tick the open-roster box.
-6. Leave status **Draft**. Save. Check the test appears in the monitor dropdown.
+6. Leave status **Draft**. Click **Save as new test**. Check the monitor dropdown.
 
 **In the class**
 
-7. Change status to **Active** and save.
+7. Select the saved test in the monitor and click **Publish draft**. This keeps
+   the paper, roster and key together under one ID. Older inactive records have
+   no draft flag, so check their title before choosing **Open inactive test**.
+   Saving from the builder creates a separate test.
 8. Tell students: laptop only, close other apps, stable network, **answers must be typed —
    pasting is blocked and reported**, and leaving the window three times ends the paper.
 9. Keep the dashboard open. Watch **Viol.**, **Blocked**, the ⚑ next to a word count, and
@@ -178,8 +122,11 @@ documents in Firestore, so there is nothing else to enable or configure.
 
 **When a student drops out mid-test**
 
-Their answers are already on the server — saved about a second after they stop typing —
-so nothing is lost either way.
+The **Saved** indicator confirms the last server write. Edits made after that may
+still be local. If a submission is waiting for confirmation, keep the tab open.
+After ten seconds the student can download a backup while the write is pending.
+A rejected submission offers a retry. A faculty force-submit ends the student
+session using the answers that reached the server by that point.
 
 | Button | What it does |
 |---|---|
@@ -189,8 +136,8 @@ so nothing is lost either way.
 **Reopen** does the same for a paper that is already submitted. Any marks it had are
 cleared, so it will need evaluating again.
 
-Grant the resume **before** you press *Close test* — a closed test is not listed on the
-student page.
+Have the student resume **before** you press *Close test*. A closed test is no
+longer listed, and its **Reopen** and **Allow resume** actions are disabled.
 
 **Marking**
 
@@ -275,7 +222,7 @@ Run it after changing `common.js`, `proctor.js` or `editor.js`.
 | `selftest.html` / `selftest.js` | Offline checks + editor sandbox |
 | `sample-exam.json` | A working four-question paper you can upload |
 | `styles.css` | Styling, including the editor, the modals and the proctor overlay |
-| `../quiz/firebase-config.js` | Firebase keys and the faculty allow-list — shared with the quiz |
+| `../assets/firebase-config.js` | Firebase keys and the faculty allow-list shared with assignments |
 
 ## Data model
 

@@ -2,7 +2,7 @@ import {
   db, onUser, signIn, register, resetPassword, logOut, authMessage, isAdminUser,
 } from "./firebase.js";
 import {
-  collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, addDoc, onSnapshot,
+  collection, query, where, getDocs, doc, getDoc, getDocFromServer, setDoc, updateDoc, onSnapshot,
   writeBatch, runTransaction, serverTimestamp, increment, arrayUnion, arrayRemove, deleteField,
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import {
@@ -12,8 +12,9 @@ import {
   totalMarks, sanitizeHtml, countWords, safeId, slug, ownTopicAllowed,
   MAX_LINKS, LOCK_STALE_MS, LOCK_HEARTBEAT_MS, LOCK_IDLE_RELEASE_MS, DECLARATION_GRACE_HOURS,
 } from "./common.js";
-import { createEditor, renderMath } from "./editor.js";
+import { createEditor, renderMath, resetEditorSession } from "./editor.js";
 import { createGuard } from "./guard.js";
+import { createWriteQueue, otherEditor, sectionUpdate, confirmedSnapshot } from "./submission.js";
 
 // ---------------------------------------------------------------------------
 // Student side of the assignment system
@@ -22,7 +23,7 @@ import { createGuard } from "./guard.js";
 //   * individual or group submissions; groups formed by code or by the teacher
 //   * one member edits a section at a time (a lock in the submission), and
 //     everyone else sees it update live
-//   * every paragraph is stamped with its writer; keystrokes, active time and
+//   * every paragraph is stamped with its last editor; keystrokes, active time and
 //     edit sessions are counted per member; each editing session leaves an
 //     immutable snapshot in the history — the evidence of who did what
 //   * pasting from outside is blocked, as in the exam (guard.js / editor.js)
@@ -72,6 +73,14 @@ let tickers = [];
 let guard = null;
 let writesInFlight = 0;
 let lastWriteFailed = false;
+let enqueue = createWriteQueue();
+let submitting = false;
+let awaitingReceipt = false;
+let recovery = {};               // local text displaced by a deadline or lock takeover
+// An auth change in another tab cannot wait for a save. Never put these
+// private copies in persistent storage or expose one to another group member.
+const interruptedDrafts = new Map();
+const recoveryKey = () => user?.uid && sid ? JSON.stringify([user.uid, sid]) : null;
 let built = false;
 let closedReason = "";           // "", "submitted", "deadline", "closed"
 let myDecl = null;
@@ -83,7 +92,10 @@ let board = null;                // topic board: { taken: { topicId: { sid, gnam
 bindStatic();
 
 onUser(async (u) => {
-  teardownWorkspace();
+  show("boot");
+  await teardownWorkspace(true);
+  profile = null;
+  paintWho();
   if (!u || u.isAnonymous) {
     user = null;
     profile = null;
@@ -157,8 +169,7 @@ function paintWho() {
     `${escapeHtml(profile.name)} · ${escapeHtml(profile.sapId)} · ` +
     `<button class="linkbtn" id="signOutBtn">sign out</button>`;
   $("signOutBtn").addEventListener("click", async () => {
-    if (hasUnsaved() && !(await ask("Sign out?", "Some changes are still being saved. Signing out now may lose them.", "Sign out"))) return;
-    await releaseAll("sign-out");
+    if (!(await leaveWorkspace("sign-out"))) return;
     location.hash = "";
     logOut();
   });
@@ -176,8 +187,12 @@ function bindStatic() {
   $("backBtn").addEventListener("click", () => { location.hash = ""; });
   $("submitBtn").addEventListener("click", openSubmit);
   $("submitBtn2").addEventListener("click", openSubmit);
-  $("backupBtn").addEventListener("click", downloadCopy);
-  $("backupBtn2").addEventListener("click", downloadCopy);
+  $("backupBtn").addEventListener("click", () => downloadCopy());
+  $("backupBtn2").addEventListener("click", () => downloadCopy());
+  $("saveRetry").addEventListener("click", () => {
+    if (!submitting && !closedReason) saveSections(Object.keys(held));
+  });
+  $("recoveryBtn").addEventListener("click", () => downloadCopy(true));
   $("submitCancel").addEventListener("click", () => $("submitModal").classList.add("hidden"));
   $("submitGo").addEventListener("click", doSubmit);
   $("linkAddBtn").addEventListener("click", addLink);
@@ -190,18 +205,13 @@ function bindStatic() {
   $("linkList").addEventListener("click", onLinkListClick);
   window.addEventListener("hashchange", route);
   window.addEventListener("beforeunload", (e) => {
-    if (!hasUnsaved()) return;
+    if (!hasUnsaved() && !Object.keys(recovery).length) return;
     e.preventDefault();
     e.returnValue = "";
   });
-  // Best effort: free the sections this tab holds, so team-mates are not
-  // left waiting for the stale timeout.
-  window.addEventListener("pagehide", () => {
-    if (!subRef || !Object.keys(held).length) return;
-    const f = { actor: sap };
-    Object.keys(held).forEach((q) => { if (lockIsMine(q)) f[`locks.${q}`] = deleteField(); });
-    updateDoc(subRef, f).catch(() => { });
-  });
+  // A pagehide write cannot safely check ownership, preserve a pending draft
+  // and release its lock. Normal navigation awaits release; a killed tab's
+  // lock expires by itself.
 }
 
 function authTab(register) {
@@ -304,7 +314,7 @@ function route() {
 // My assignments
 // ===========================================================================
 async function showHome() {
-  await teardownWorkspace();
+  if (!(await teardownWorkspace())) return;
   show("home");
   msg($("homeMsg"), "");
   $("asgList").innerHTML = `<p class="muted">Loading…</p>`;
@@ -388,7 +398,7 @@ async function statusFor(z) {
 // Opening an assignment
 // ===========================================================================
 async function openAssignment(id) {
-  await teardownWorkspace();
+  if (!(await teardownWorkspace())) return;
   show("work");
   aid = id;
   sap = profile.sapId;
@@ -410,8 +420,10 @@ async function openAssignment(id) {
   paintBrief();
   // Live: an extended deadline or a closed assignment reaches the page at once.
   unsubs.push(onSnapshot(doc(db, "assignments", id), (s) => {
-    if (!s.exists()) return;
+    if (!s.exists() || aid !== id) return;
+    const wasReleased = A?.marksReleased;
     A = { id, ...s.data() };
+    if (built && wasReleased !== A.marksReleased) loadGrades();
     paintBrief();
     if (sub) onSubChanged();
   }));
@@ -552,13 +564,18 @@ function enterSubmission(id) {
     },
   }).attach();
 
-  unsubs.push(onSnapshot(subRef, (s) => {
+  const ref = subRef;
+  unsubs.push(onSnapshot(ref, { includeMetadataChanges: true }, (s) => {
+    if (ref !== subRef) return;
+    if (!confirmedSnapshot(s)) {
+      if (!sub) setBanner("info", "Waiting for the server to confirm your saved work…");
+      return;
+    }
     if (!s.exists()) {
       sub = null;
       return setBanner("bad", "This submission no longer exists. Your instructor may have removed it.");
     }
-    sub = s.data();
-    onSubChanged();
+    acceptSubmission(s);
   }, (err) => {
     console.warn("submission listener", err);
     setBanner("bad",
@@ -580,6 +597,44 @@ function enterSubmission(id) {
 // ===========================================================================
 // Every change to the submission (mine, a team-mate's, the faculty's)
 // ===========================================================================
+function acceptSubmission(s) {
+  // Only a current server snapshot can release the receipt wait or make
+  // an interrupted draft available after signing back in.
+  if (!confirmedSnapshot(s)) return;
+  sub = s.data();
+  const key = recoveryKey();
+  if (key && interruptedDrafts.has(key)) {
+    const copy = interruptedDrafts.get(key);
+    interruptedDrafts.delete(key);
+    for (const [qid, html] of Object.entries(copy)) {
+      if (html !== sub.answers?.[qid]) recovery[qid] = html;
+    }
+    $("recoveryNotice").classList.toggle("hidden", !Object.keys(recovery).length);
+  }
+
+  // A quick faculty reopen can be the first snapshot after a committed
+  // submission. The original transaction released our locks in either case.
+  const reopened = awaitingReceipt && sub.status === "draft";
+  if (reopened || sub.status === "submitted") awaitingReceipt = false;
+  if (reopened) {
+    for (const qid of Object.keys(held)) {
+      if (!lockIsMine(qid)) {
+        keepUnsaved(qid);
+        delete held[qid];
+      }
+    }
+  }
+  onSubChanged();
+  if (reopened) {
+    if (!closedReason) {
+      for (const qid of Object.keys(held)) editors[qid].setEditable(true);
+      toast("This assignment is open again. Review the saved work before resubmitting.", "warn");
+    }
+    setHeaderButtons(built);
+  }
+  paintSave();
+}
+
 function onSubChanged() {
   if (!sub) return;
   if (sub.kind === "group" && !sub.confirmed) {
@@ -709,6 +764,10 @@ function paintLockbar(qid) {
   }
   const L = lockOf(qid);
   const solo = sub.kind !== "group";
+  if (held[qid]?.releasing || submitting || awaitingReceipt) {
+    el.innerHTML = '<span class="who">Waiting for the server…</span>';
+    return;
+  }
   if (held[qid]) {
     el.innerHTML = `<span class="who me">✎ You are editing${solo ? "" : " — team-mates see your changes live"}.</span>
       <button class="btn secondary xs" data-act="done" data-qid="${escapeHtml(qid)}">Done editing</button>`;
@@ -741,15 +800,17 @@ function onSectionClick(e) {
 
 let acquiring = {};
 async function tryEdit(qid, force = false) {
-  if (held[qid] || acquiring[qid] || closedReason || !sub) return;
+  if (held[qid] || acquiring[qid] || closedReason || submitting || awaitingReceipt || !sub) return;
   if (needsTopic()) {
     $("topicCard").scrollIntoView({ behavior: "smooth", block: "start" });
     return toast("Choose a topic first — writing opens once your topic is chosen.", "warn");
   }
+  const ref = subRef;
   acquiring[qid] = true;
+  let savedText;
   try {
-    await runTransaction(db, async (tx) => {
-      const s = await tx.get(subRef);
+    savedText = await runTransaction(db, async (tx) => {
+      const s = await tx.get(ref);
       const d = s.data() || {};
       const L = d.locks && d.locks[qid];
       if (L && L.sap && !(L.sap === sap && L.dev === DEV)) {
@@ -762,13 +823,14 @@ async function tryEdit(qid, force = false) {
           throw err;
         }
       }
-      tx.update(subRef, {
+      tx.update(ref, {
         [`locks.${qid}`]: { sap, name: myName, dev: DEV, at: serverTimestamp() },
         [`contrib.${sap}.sessions`]: increment(1),
         [`contrib.${sap}.name`]: myName,
         [`contrib.${sap}.lastAt`]: serverTimestamp(),
         actor: sap,
       });
+      return d.answers?.[qid];
     });
   } catch (e) {
     acquiring[qid] = false;
@@ -786,13 +848,13 @@ async function tryEdit(qid, force = false) {
     }
     return;
   }
-  acquiring[qid] = false;
+  if (ref !== subRef || closedReason) { acquiring[qid] = false; return; }
   const ed = editors[qid];
   // Start from the latest saved text, not from whatever this tab last showed.
-  const latest = sub.answers && sub.answers[qid] != null
-    ? sub.answers[qid]
-    : starterToHtml((A.questions || []).find((q) => q.id === qid)?.starter);
+  const latest = savedText ?? starterToHtml((A.questions || []).find((q) => q.id === qid)?.starter);
   await ed.setHTML(latest);
+  acquiring[qid] = false;
+  if (ref !== subRef || closedReason || editors[qid] !== ed) return;
   applied[qid] = latest;
   const base = ed.getHTML();
   held[qid] = {
@@ -806,39 +868,60 @@ async function tryEdit(qid, force = false) {
 
 async function release(qid, reason) {
   const h = held[qid];
-  if (!h) return;
+  if (!h || h.releasing || submitting || awaitingReceipt) return false;
   clearTimeout(h.saveTimer);
-  const ed = editors[qid];
-  ed.setEditable(false);
-  if (h.dirty) await saveSection(qid);
-  await writeRevision(qid, reason);
-  delete held[qid];
-  try {
-    await runTransaction(db, async (tx) => {
-      const s = await tx.get(subRef);
-      const L = s.data()?.locks?.[qid];
-      if (L && L.sap === sap && L.dev === DEV) {
-        tx.update(subRef, { [`locks.${qid}`]: deleteField(), actor: sap });
-      }
-    });
-  } catch (e) { /* the stale timeout frees it anyway */ }
+  h.releasing = true;
+  editors[qid].setEditable(false);
+  const ok = await saveSections([qid], reason, true);
+  if (held[qid] === h) {
+    if (ok) delete held[qid];
+    else {
+      h.releasing = false;
+      editors[qid].setEditable(true);
+      toast("Could not finish editing. Your text is still here. Check your connection and try again.", "err");
+    }
+  }
   paintLockbar(qid);
+  paintSave();
+  return ok;
+}
+
+function keepUnsaved(qid) {
+  const h = held[qid];
+  clearTimeout(h.saveTimer);
+  if (!h.dirty) return;
+  const html = editors[qid].getHTML();
+  if (html === sub?.answers?.[qid]) return;
+  recovery[qid] = html;
+  delete applied[qid];  // Restore the server version even if it matches the last remote render.
+  $("recoveryNotice").classList.remove("hidden");
 }
 
 function lostLock(qid) {
   const h = held[qid];
-  if (!h) return;
-  clearTimeout(h.saveTimer);
+  keepUnsaved(qid);
   delete held[qid];
   editors[qid].setEditable(false);
+  paintSave();
+  if (h.releasing) return;
   const L = lockOf(qid);
   toast(L && L.sap !== sap
     ? `${L.name || L.sap} took over this section after you were inactive.`
     : "This section is now being edited somewhere else.", "warn");
 }
 
-async function releaseAll(reason) {
-  await Promise.all(Object.keys(held).map((q) => release(q, reason)));
+async function leaveWorkspace(reason) {
+  if (submitting || awaitingReceipt || Object.values(acquiring).some(Boolean)) {
+    toast("Wait for the server to confirm the current operation.", "warn");
+    return false;
+  }
+  const results = await Promise.all(Object.keys(held).map(q => release(q, reason)));
+  if (results.includes(false) || hasUnsaved()) {
+    toast("Some changes are still unsaved. Retry saving or download a copy before leaving.", "err");
+    return false;
+  }
+  return !Object.keys(recovery).length || ask("Leave without your local edits?",
+    "Any edits kept only in this tab will be lost. Download your local copy first if you need it.", "Leave");
 }
 
 // ===========================================================================
@@ -851,49 +934,109 @@ function onLocalEdit(qid) {
   h.lastInput = Date.now();
   paintSave();
   clearTimeout(h.saveTimer);
-  h.saveTimer = setTimeout(() => saveSection(qid), 1200);
+  h.saveTimer = setTimeout(() => saveSections([qid]), 1200);
   scheduleContribPaint();
 }
 
-async function saveSection(qid) {
-  const h = held[qid];
-  if (!h || !lockIsMine(qid)) return;
-  const ed = editors[qid];
-  const html = ed.getHTML();
-  h.dirty = false;
-  const fields = {
-    [`answers.${qid}`]: html,
-    [`wordCounts.${qid}`]: ed.stats().words,
-    [`locks.${qid}.at`]: serverTimestamp(),
-    lastEditAt: serverTimestamp(),
-    lastEditBy: sap,
-  };
-  const ok = await write(fields, true);
-  if (ok) applied[qid] = html;
-  else if (held[qid]) held[qid].dirty = true;
+// Capture text when this operation reaches the front of the queue. Keep it
+// dirty until the server acknowledges exactly that version. A submit or
+// release writes its last answers, history and state in ONE transaction.
+function saveSections(qids, kind = "", releaseLocks = false) {
+  const submit = kind === "submit";
+  const sessions = qids.map(qid => ({ qid, h: held[qid] }));
+  const ref = subRef;
+  return performWrite(async (extra) => {
+    if (closedReason || sessions.some(({ qid, h }) => !h || h !== held[qid])) {
+      throw new Error("lost-lock");
+    }
+    const sections = sessions.map(({ qid, h }) => {
+      const ed = editors[qid];
+      const html = ed.getHTML();
+      const words = ed.stats().words;
+      const revision = kind && (html !== h.revHtml || h.typed) ? {
+        actor: sap, name: myName, qid, kind, words, wordsBefore: h.wordsBefore,
+        typed: h.typed, html: html.slice(0, 99000), at: serverTimestamp(),
+      } : null;
+      return { qid, h, html, words, dirty: h.dirty, revision };
+    });
+    const revisions = sections.filter(x => x.revision).map(x => ({
+      ref: doc(collection(ref, "revs")), data: x.revision,
+    }));
+    const options = {
+      sap, device: DEV, timestamp: serverTimestamp(), remove: deleteField(),
+      submit, release: releaseLocks,
+    };
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const fields = sectionUpdate(snap.data(), sections, { ...options, now: now() });
+      for (const rev of revisions) tx.set(rev.ref, rev.data);
+      if (revisions.length) fields.revCount = increment(revisions.length);
+      tx.update(ref, { ...fields, ...extra });
+    });
+    if (ref !== subRef) return;
+    for (const { qid, h, html, words, revision, dirty } of sections) {
+      if (held[qid] !== h) continue;
+      if (dirty) {
+        applied[qid] = html;
+        h.dirty = editors[qid].getHTML() !== html;
+      }
+      if (revision) {
+        h.revHtml = html;
+        h.lastRevAt = Date.now();
+        h.wordsBefore = words;
+        h.typed = Math.max(0, h.typed - revision.typed);
+      }
+      h.failed = false;
+    }
+  }, submit || releaseLocks).then(ok => {
+    if (!ok) {
+      for (const { qid, h } of sessions) if (h && held[qid] === h) h.failed = true;
+      paintSave();
+    }
+    return ok;
+  });
 }
 
-// Every student write goes through here: it carries `actor` (the rules check
-// it) and whatever contribution counters have built up since the last write.
-async function write(fields, withContrib) {
-  if (!subRef) return false;
-  const taken = withContrib ? takeContrib() : null;
-  const payload = { ...fields, actor: sap, ...(taken ? taken.fields : {}) };
+function write(fields) {
+  if (!subRef || submitting || awaitingReceipt || closedReason) return Promise.resolve(false);
+  const ref = subRef;
+  const actor = sap;
+  return performWrite(extra => updateDoc(ref, { ...fields, actor, ...extra }));
+}
+
+// Every submission write carries the actor and that member's counters. On
+// rejection, put the counters back so a retry records them exactly once.
+async function performWrite(operation, finish = false) {
+  const ref = subRef;
+  if (!ref) return false;
   writesInFlight += 1;
   paintSave();
   try {
-    await updateDoc(subRef, payload);
-    lastWriteFailed = false;
+    await enqueue(async () => {
+      if (ref !== subRef) throw new Error("workspace-changed");
+      const taken = takeContrib();
+      try {
+        await operation(taken.fields);
+      } catch (e) {
+        if (ref === subRef) taken.restore();
+        throw e;
+      }
+    }, finish);
+    if (ref === subRef) lastWriteFailed = false;
     return true;
   } catch (e) {
+    if (ref !== subRef) return false;
     console.warn("write failed", e);
-    if (taken) taken.restore();
     lastWriteFailed = true;
-    if (e.code === "permission-denied") checkClosedAfterDenied();
+    if (e.code === "permission-denied" || ["closed", "lost-lock", "other-editor"].includes(e.message)) {
+      checkClosedAfterDenied();
+    }
     return false;
   } finally {
-    writesInFlight -= 1;
-    paintSave();
+    if (ref === subRef) {
+      writesInFlight -= 1;
+      paintSave();
+    }
   }
 }
 
@@ -920,35 +1063,11 @@ function takeContrib() {
 function flushContrib() {
   if (closedReason || !sub || (sub.kind === "group" && !sub.confirmed)) return;
   if (!pending.typed && !pending.active && !pending.pastes && !pending.bulk) return;
-  write({}, true);
-}
-
-// One immutable history entry per editing session: who, which section, how
-// many words before and after, how many keys, and the text itself.
-async function writeRevision(qid, kind) {
-  const h = held[qid];
-  if (!h || !subRef) return;
-  const ed = editors[qid];
-  const html = ed.getHTML();
-  if (html === h.revHtml && !h.typed) return;
-  try {
-    await addDoc(collection(db, "assignSubs", sid, "revs"), {
-      actor: sap, name: myName, qid, kind,
-      words: ed.stats().words, wordsBefore: h.wordsBefore, typed: h.typed,
-      html: html.slice(0, 99000), at: serverTimestamp(),
-    });
-    h.revHtml = html;
-    h.lastRevAt = Date.now();
-    h.wordsBefore = ed.stats().words;
-    h.typed = 0;
-    write({ revCount: increment(1) }, false);
-  } catch (e) {
-    console.warn("revision not written", e);
-  }
+  write({});
 }
 
 function hasUnsaved() {
-  return writesInFlight > 0 || Object.values(held).some((h) => h.dirty);
+  return submitting || awaitingReceipt || writesInFlight > 0 || Object.values(held).some((h) => h.dirty);
 }
 
 function paintSave() {
@@ -956,7 +1075,10 @@ function paintSave() {
   if (!el) return;
   const dirty = Object.values(held).some((h) => h.dirty);
   el.className = "save-state";
-  if (lastWriteFailed && !writesInFlight) { el.classList.add("err"); el.textContent = "Not saved"; }
+  const failed = lastWriteFailed || Object.values(held).some(h => h.failed);
+  $("saveRetry").classList.toggle("hidden", !failed || !dirty || writesInFlight > 0 || !!closedReason);
+  if (awaitingReceipt || submitting) { el.classList.add("busy"); el.textContent = "Confirming submission…"; }
+  else if (failed && !writesInFlight && !closedReason) { el.classList.add("err"); el.textContent = "Save failed"; }
   else if (writesInFlight || dirty) { el.classList.add("busy"); el.textContent = "Saving…"; }
   else el.textContent = Object.keys(held).length ? "All saved" : "";
 }
@@ -983,18 +1105,15 @@ function stopTickers() {
 }
 
 async function heartbeat() {
-  if (!sub || closedReason) return;
+  if (!sub || closedReason || submitting || awaitingReceipt) return;
   for (const qid of Object.keys(held)) {
     const h = held[qid];
+    if (!h || h.releasing || submitting || awaitingReceipt) continue;
     if (Date.now() - h.lastInput > LOCK_IDLE_RELEASE_MS) {
-      await release(qid, "idle");
-      toast("You stopped typing for a while, so the section was freed for your team-mates.", "warn");
+      if (await release(qid, "idle")) toast("Inactive section saved and released.", "warn");
       continue;
     }
-    if (Date.now() - h.lastRevAt > 5 * 60000) await writeRevision(qid, "periodic");
-    if (!h.dirty && lockIsMine(qid)) {
-      write({ [`locks.${qid}.at`]: serverTimestamp() }, true);
-    }
+    if (lockIsMine(qid)) saveSections([qid], Date.now() - h.lastRevAt > 5 * 60000 ? "periodic" : "");
   }
   if (!Object.keys(held).length) flushContrib();
 }
@@ -1015,8 +1134,10 @@ function updateClosed() {
   const was = closedReason;
   closedReason = reason;
   if (reason) {
-    Object.keys(held).forEach((q) => { clearTimeout(held[q].saveTimer); });
+    Object.keys(held).forEach(keepUnsaved);
     held = {};
+    $("submitModal").classList.add("hidden");
+    paintSave();
     Object.values(editors).forEach((ed) => ed.setEditable(false));
     $("linkAdd").classList.add("hidden");
     $("linkShareWrap").classList.add("hidden");
@@ -1033,12 +1154,14 @@ function updateClosed() {
 // A write was refused: most likely the deadline passed or someone submitted.
 async function checkClosedAfterDenied() {
   try {
-    const s = await getDoc(subRef);
-    if (s.exists()) { sub = s.data(); }
-  } catch (e) { /* ignore */ }
+    const ref = subRef;
+    const s = await getDocFromServer(ref);
+    if (ref !== subRef) return;
+    if (s.exists() && confirmedSnapshot(s)) acceptSubmission(s);
+  } catch (e) { /* The snapshot listener also checks on reconnect. */ }
   updateClosed();
   if (!closedReason) {
-    toast("The server refused that change. Reload the page if this keeps happening.", "err");
+    toast("The server refused that change. Check the saved work and retry or download a copy.", "err");
   }
 }
 
@@ -1063,7 +1186,10 @@ function paintHeader() {
   $("wsSub").textContent = `Due ${fmtDate(dl)}${ext ? " (extended for you)" : ""}` +
     (sub && sub.kind === "group" ? ` · ${groupLabel()}` : "");
   // Crossing the deadline while the page is open.
-  if (sub && !closedReason && (now() >= effDeadline() || A.active !== true)) updateClosed();
+  if (sub && !closedReason && (now() >= effDeadline() || A.active !== true)) {
+    updateClosed();
+    if (built) syncSections();
+  }
 }
 
 function paintBannerState() {
@@ -1072,9 +1198,11 @@ function paintBannerState() {
   const left = effDeadline() - t;
   if (closedReason === "submitted") {
     const by = sub.memberNames?.[sub.submittedBy] || sub.submittedBy || "";
+    const time = toMillis(sub.submittedAt);
+    const receipt = time ? `Receipt <code>${escapeHtml(sid)}-${time}</code>. ` : "";
     return setBanner("good",
       `✅ Submitted ${fmtDate(toMillis(sub.submittedAt))}${sub.kind === "group" && by ? ` by <b>${escapeHtml(by)}</b>` : ""}. ` +
-      `It is now read-only.` + (sub.kind === "group" ? " You can still update your private contribution declaration below." : ""));
+      receipt + `It is now read-only.` + (sub.kind === "group" ? " You can still update your private contribution declaration below." : ""));
   }
   if (closedReason === "deadline") {
     return setBanner("warn",
@@ -1098,7 +1226,7 @@ function paintBannerState() {
 }
 
 function setHeaderButtons(on) {
-  const canSubmit = on && !closedReason && sub && (sub.kind !== "group" || sub.confirmed) && !needsTopic();
+  const canSubmit = on && !closedReason && !submitting && !awaitingReceipt && sub && (sub.kind !== "group" || sub.confirmed) && !needsTopic();
   ["submitBtn", "submitBtn2"].forEach((id) => { $(id).disabled = !canSubmit; });
   ["backupBtn", "backupBtn2"].forEach((id) => { $(id).disabled = !on; });
 }
@@ -1530,7 +1658,7 @@ async function addLink() {
   const label = $("linkLabel").value.trim().slice(0, 80);
   const ok = await write({
     links: arrayUnion({ url: c.url, host: c.host, label, by: sap, name: myName, at: now() }),
-  }, true);
+  });
   if (ok) {
     $("linkUrl").value = "";
     $("linkLabel").value = "";
@@ -1545,7 +1673,7 @@ async function onLinkListClick(e) {
   const l = (sub.links || [])[Number(b.dataset.i)];
   if (!l || l.by !== sap) return;
   if (!(await ask("Remove this link?", escapeHtml(l.label || l.url), "Remove"))) return;
-  write({ links: arrayRemove(l) }, true);
+  write({ links: arrayRemove(l) });
 }
 
 // ===========================================================================
@@ -1583,7 +1711,7 @@ function paintContrib() {
     </tr>`;
   }).join("");
   const tmpl = counts[""] ? `<p class="fine">${counts[""]} word(s) are still the starter template text and count for nobody.</p>` : "";
-  $("contribTable").innerHTML = `<thead><tr><th>Member</th><th class="right-align">Words written</th>
+  $("contribTable").innerHTML = `<thead><tr><th>Member</th><th class="right-align">Words last edited</th>
     <th>Share</th><th class="right-align">Keys typed</th><th class="right-align">Active time</th>
     <th class="right-align">Edit sessions</th><th>Last active</th></tr></thead><tbody>${rows}</tbody>`;
   const note = $("contribCard").querySelector(".tmpl-note");
@@ -1599,14 +1727,15 @@ function declDeadline() {
 }
 
 async function loadDeclaration() {
+  const ref = subRef;
   $("declCard").classList.remove("hidden");
   $("declUntil").textContent = fmtDate(declDeadline());
   myDecl = null;
   try {
     const s = await getDoc(doc(db, "assignDecls", `${sid}__${sap}`));
-    if (s.exists()) myDecl = s.data();
+    if (ref === subRef && s.exists()) myDecl = s.data();
   } catch (e) { /* none yet */ }
-  paintDeclaration();
+  if (ref === subRef) paintDeclaration();
 }
 
 function paintDeclaration() {
@@ -1678,13 +1807,15 @@ async function saveDeclaration() {
 // Marks (after release)
 // ===========================================================================
 async function loadGrades() {
+  const ref = subRef;
   const card = $("gradeCard");
   card.classList.add("hidden");
+  card.replaceChildren();
   if (!A.marksReleased) return;
   let g;
   try {
-    const s = await getDoc(doc(db, "assignGrades", `${sid}__${sap}`));
-    if (!s.exists()) return;
+    const s = await getDocFromServer(doc(db, "assignGrades", `${sid}__${sap}`));
+    if (ref !== subRef || !A?.marksReleased || !s.exists()) return;
     g = s.data();
   } catch (e) {
     return;
@@ -1728,18 +1859,32 @@ function paintDots() {
 // ===========================================================================
 // Submission
 // ===========================================================================
+function canFinish() {
+  if (!sub || !sub.confirmed || closedReason || submitting || awaitingReceipt || needsTopic()) return false;
+  if (Object.values(acquiring).some(Boolean) || Object.values(held).some(h => h.releasing)) {
+    toast("Please wait for editing to start or finish.", "warn");
+    return false;
+  }
+  const other = otherEditor(sub, sap, DEV, now());
+  if (other) {
+    toast(other.sap === sap ? "Finish editing on your other device first."
+      : `Ask ${other.name || other.sap} to press Done editing before you submit.`, "warn");
+    return false;
+  }
+  return true;
+}
+
 function openSubmit() {
-  if (closedReason || !sub) return;
+  if (!canFinish()) return;
   const qs = A.questions || [];
   const warns = [];
+  if (Object.keys(recovery).length) {
+    warns.push("Your local recovery copy is separate. Only the work shown in the sections below will be submitted.");
+  }
   qs.forEach((q, i) => {
     const w = held[q.id] ? editors[q.id].stats().words : (sub.wordCounts?.[q.id] || 0);
     if (!w) warns.push(`Section ${i + 1} is empty.`);
     else if (q.minWords && w < q.minWords) warns.push(`Section ${i + 1} has ${w} words; at least ${q.minWords} are expected.`);
-    const L = lockOf(q.id);
-    if (L && L.sap !== sap && lockAge(L) <= LOCK_STALE_MS) {
-      warns.push(`${escapeHtml(L.name || L.sap)} is editing section ${i + 1} right now. Submitting ends editing for everyone.`);
-    }
   });
   if (sub.kind === "group" && !myDecl) warns.push("You have not filled in your contribution declaration yet (you can still do it after submitting).");
   const pendingMembers = sub.members.length - (sub.memberUids || []).length;
@@ -1767,31 +1912,50 @@ function openSubmit() {
 }
 
 async function doSubmit() {
+  if ($("submitGo").disabled || !canFinish()) return;
+  const ref = subRef;
+  submitting = true;
   $("submitGo").disabled = true;
-  // Save and record everything this tab is editing first — the history is
-  // closed to new entries the moment the status changes.
-  for (const qid of Object.keys(held)) {
-    clearTimeout(held[qid].saveTimer);
-    if (held[qid].dirty) await saveSection(qid);
-    await writeRevision(qid, "submit");
-  }
-  held = {};
-  const ok = await write({
-    status: "submitted", submittedAt: serverTimestamp(), submittedBy: sap, locks: {},
-  }, true);
   $("submitModal").classList.add("hidden");
-  if (ok) toast("Submitted. Well done!", "ok");
-  else toast("The submission was not accepted — the deadline may have passed. Your saved work is kept.", "err");
+  // Keep Download available during a slow connection.
+  setHeaderButtons(true);
+  for (const [qid, h] of Object.entries(held)) {
+    clearTimeout(h.saveTimer);
+    editors[qid].setEditable(false);
+  }
+  const ok = await saveSections(Object.keys(held), "submit");
+  if (ref !== subRef) return;
+  submitting = false;
+  if (ok && sub?.status !== "submitted") {
+    // The transaction was acknowledged. Keep the paper frozen until the
+    // server snapshot supplies the receipt. Never invent a local timestamp.
+    awaitingReceipt = true;
+    paintSave();
+    try {
+      const snap = await getDocFromServer(ref);
+      if (ref !== subRef || !awaitingReceipt) return;
+      if (snap.exists()) acceptSubmission(snap);
+    } catch (e) { /* The live listener will confirm it on reconnect. */ }
+  }
+  if (!closedReason && !awaitingReceipt) {
+    for (const qid of Object.keys(held)) editors[qid].setEditable(true);
+    // Another snapshot might still be en route. Only a server read, never
+    // the old in-memory lock map, can establish that an edit was displaced.
+    (A.questions || []).forEach(q => paintLockbar(q.id));
+    if (!ok) toast("Submission not confirmed. Check other editors and your connection, then retry or download a copy.", "err");
+  }
+  paintSave();
+  setHeaderButtons(built);
 }
 
 // ===========================================================================
 // Download a copy
 // ===========================================================================
-function downloadCopy() {
+function downloadCopy(local = false) {
   if (!A || !sub) return;
   const qs = A.questions || [];
   const body = qs.map((q, i) => {
-    const html = sanitizeHtml(currentHtml(q.id) || starterToHtml(q.starter));
+    const html = sanitizeHtml(local && q.id in recovery ? recovery[q.id] : currentHtml(q.id) || starterToHtml(q.starter));
     return `<section><h3>${i + 1}. ${escapeHtml(q.question)} <small>(${escapeHtml(String(q.marks))} marks ·
       ${answerStats(html).words} words)</small></h3><div class="ans">${html || "<i>Empty</i>"}</div></section>`;
   }).join("");
@@ -1809,7 +1973,7 @@ table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:5px 8px}.meta
 <p class="meta">${sub.kind === "group" ? `${escapeHtml(groupLabel())}: ${sub.members.map((m) => `${escapeHtml(sub.memberNames?.[m] || "")} (${escapeHtml(m)})`).join(", ")}`
       : `${escapeHtml(myName)} (${escapeHtml(sap)})`}<br>
 ${sub.topic ? `Topic: <b>${escapeHtml(sub.topic.title)}</b>${sub.topic.custom ? " (own topic)" : ""}<br>` : ""}
-Status: ${escapeHtml(sub.status)} · copy taken ${new Date().toLocaleString()}<br>
+${local ? "Local recovery copy with unconfirmed edits" : "Status: " + escapeHtml(sub.status)} · copy taken ${new Date().toLocaleString()}<br>
 <i>This is a personal copy. It is not a submission — your work is submitted from the assignment page.</i></p>
 ${body}
 ${links ? `<h3>Supplementary files</h3><ul>${links}</ul>` : ""}
@@ -1834,7 +1998,7 @@ function saveBlob(blob, name) {
 // Teardown
 // ===========================================================================
 async function teardownSubmission() {
-  await releaseAll("leave");
+  if (!(await leaveWorkspace("leave"))) return;
   // Keep the assignment listener (the first one); drop the submission one.
   while (unsubs.length > 1) unsubs.pop()();
   guard?.detach();
@@ -1847,8 +2011,25 @@ async function teardownSubmission() {
   $("sections").innerHTML = "";
 }
 
-async function teardownWorkspace() {
-  if (Object.keys(held).length) await releaseAll("leave");
+async function teardownWorkspace(force = false) {
+  if (!force && subRef && !(await leaveWorkspace("leave"))) {
+    history.replaceState(null, "", "#a=" + encodeURIComponent(aid));
+    return false;
+  }
+  if (force) {
+    const key = recoveryKey();
+    if (key) {
+      Object.keys(held).forEach(keepUnsaved);
+      if (Object.keys(recovery).length) interruptedDrafts.set(key, { ...recovery });
+    }
+    resetEditorSession();
+    $("sections").innerHTML = "";
+    $("gradeCard").innerHTML = "";
+    $("declStmt").value = "";
+    $("splitGrid").innerHTML = "";
+    $("askModal").classList.add("hidden");
+  }
+  Object.values(held).forEach(h => clearTimeout(h.saveTimer));
   unsubs.forEach((u) => u());
   unsubs = [];
   stopTickers();
@@ -1857,7 +2038,14 @@ async function teardownWorkspace() {
   A = null; aid = null; sub = null; sid = null; subRef = null; claimRef = null;
   editors = {}; applied = {}; held = {}; built = false; closedReason = ""; myDecl = null; board = null;
   pending = { typed: 0, active: 0, pastes: 0, bulk: 0 };
+  enqueue = createWriteQueue();
+  writesInFlight = 0; lastWriteFailed = false; submitting = false; awaitingReceipt = false;
+  recovery = {}; acquiring = {};
+  $("recoveryNotice").classList.add("hidden");
+  $("submitModal").classList.add("hidden");
+  paintSave();
   document.body.classList.remove("working");
+  return true;
 }
 
 // ===========================================================================

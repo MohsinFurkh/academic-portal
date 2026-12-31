@@ -1,31 +1,33 @@
 #!/usr/bin/env python3
 """Build assets/search-index.json by crawling the site.
 
-Every lecture page, note, slide deck, lab sheet and downloadable file on disk
-becomes one record, tagged with the course and unit it sits under, so a search
-for a topic returns the path into the library rather than a bare filename.
+Index the course library, writing, and public assessment entry points.
+Ignored files, administrative pages, and local quiz data are excluded.
 
 Run after adding material:   python3 tools/build-search-index.py
 """
 
+import argparse
 import json
 import os
 import re
 import subprocess
 import sys
+import unicodedata
+from urllib.parse import unquote
 
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from catalogue import COURSES
+from gen_home import ASSESSMENTS
+from lesson_navigation import MARKER, READER
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "search-index.json")
 
 COURSE_BY_DIR = {c["dir"]: c for c in COURSES}
 
-# Directories that are applications or private material, not library content.
-SKIP_DIRS = {".git", "node_modules", "Claude outputs", "assets", "tools", "css", "js", "images"}
 SKIP_FILES = {
     "admin.html", "selftest.html", "test-api.html", "test-endpoints.html",
     "interactive_test.html",
@@ -67,10 +69,10 @@ PHASE = re.compile(r"ML-Foundations-Phase([AB])")
 
 
 def unit_of(rel):
+    """The course unit or phase a file sits in, if any."""
     m = PHASE.search(rel)
     if m:
         return f"Phase {m.group(1)}"
-    """The 'Unit III' style folder a file sits in, if any."""
     for part in rel.split(os.sep)[1:-1]:
         if re.match(r"^(Unit|Uni)[\s\-]", part, re.I):
             return clean(part.replace("Uni-", "Unit ").replace("Unit-", "Unit "))
@@ -98,7 +100,7 @@ def kind_of(rel, name):
         return "Presentation"
     if "_notes" in low or "notes" in low:
         return "Notes"
-    if re.search(r"l\d{2}_|lecture", low):
+    if re.search(r"(?:^|[/_])l\d+_|lecture", low):
         return "Lecture"
     return "Page"
 
@@ -159,7 +161,9 @@ def title_and_terms(path):
 
     drop = set(title.lower().split())
     words, seen = [], set()
-    for tok in re.findall(r"[a-z0-9][a-z0-9+#/'\u2019._-]*", " ".join(heads).lower()):
+    normalized = unicodedata.normalize("NFD", " ".join(heads).lower())
+    normalized = "".join(c for c in normalized if not unicodedata.combining(c))
+    for tok in re.findall(r"[a-z0-9][a-z0-9+#/'\u2019._-]*", normalized):
         tok = tok.strip("._-'\u2019")
         if len(tok) < 3 or tok in STOP or tok in seen or tok in drop:
             continue
@@ -182,30 +186,80 @@ def prettify(name):
     return clean(stem) or name
 
 
-def git_ignored(paths):
-    """Which of these paths does .gitignore exclude?
-
-    The index is built by walking the filesystem, but the site is what git
-    publishes. Without this, locally-kept files (reference PDFs, private
-    material) would be offered in search and 404 for every student.
-    """
-    if not paths:
-        return set()
-    try:
-        r = subprocess.run(["git", "check-ignore", "--stdin"], cwd=ROOT,
-                           input="\n".join(paths), capture_output=True, text=True)
-    except OSError:
-        return set()
-    return {line.strip() for line in r.stdout.splitlines() if line.strip()}
+def course_units(course):
+    """Read unit membership from standard course pages with flat file layouts."""
+    path = os.path.join(ROOT, course["dir"], "index.html")
+    with open(path, encoding="utf-8") as fh:
+        soup = BeautifulSoup(fh, "html.parser")
+    units = {}
+    for block in soup.select("#content .unit"):
+        label = block.select_one(".unit__no")
+        if not label:
+            continue
+        for link in block.select("a.entry__title[href]"):
+            units[course["dir"] + "/" + unquote(link["href"])] = "Unit " + label.get_text(strip=True)
+    return units
 
 
-def build():
+def lecture_number(rel, name):
+    if PHASE.search(rel):
+        m = re.match(r"^(\d+)-", name)
+    else:
+        m = re.search(r"(?:^|[_ -])(?:lecture|lec|l)[- _]?(\d+)(?=[_. -]|$)", name, re.I)
+    return int(m.group(1)) if m else None
+
+
+# Preserve the 15 teaching PDFs already in the public index. Do not advertise
+# additional unlinked instructor notes just because they are in the checkout.
+LEGACY_NOTES = {
+    f"Research Methodology/Unit {unit}/Notes/CSEG3060_3 - Lecture {n} Teaching Notes.pdf"
+    for unit, count in (("I", 7), ("III", 8)) for n in range(1, count + 1)
+}
+
+
+def library_files():
+    # Fail closed if Git is unavailable. NUL delimiters preserve Unicode paths.
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT, text=True,
+    ).split("\0")
+    for rel in sorted(set(paths)):
+        top = rel.split("/", 1)[0]
+        if top != "blog" and top not in COURSE_BY_DIR:
+            continue
+        if any(p.startswith(".") for p in rel.split("/")):
+            continue
+        name = os.path.basename(rel)
+        if name in SKIP_FILES or (top != "blog" and name == "index.html"):
+            continue
+        if os.path.splitext(name)[1].lower() not in {".html", *DOC_KINDS}:
+            continue
+        path = os.path.join(ROOT, rel)
+        if not os.path.isfile(path):
+            continue
+        if rel == "Database Systems/lab-7.html":
+            # The existing page is a verbatim copy of Lab 6. Automatically
+            # index Lab 7 when a distinct sheet replaces the duplicate.
+            previous = os.path.join(ROOT, "Database Systems/lab-6.html")
+            def lesson_source(filename):
+                # Generated course links may differ even on identical lab sheets.
+                with open(filename, encoding="utf-8") as f:
+                    return READER.sub("", MARKER.sub("", f.read()), count=1)
+            if os.path.isfile(previous) and lesson_source(path) == lesson_source(previous):
+                continue
+        if "/Notes/" in rel and name.endswith("Teaching Notes.pdf") and rel not in LEGACY_NOTES:
+            continue
+        yield rel
+
+
+def build(check=False):
     records = []
-
+    units = {}
     # 1. The courses themselves, ranked above their contents.
     for c in COURSES:
         if c["status"] == "empty":
             continue
+        units.update(course_units(c))
         records.append({
             "t": c["title"].replace("&amp;", "&"),
             "c": c["title"].replace("&amp;", "&"),
@@ -215,62 +269,52 @@ def build():
             "p": 30,
         })
 
-    # 2. Everything inside each course folder, minus whatever git ignores.
-    candidates = []
-    for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
-        rd = os.path.relpath(dirpath, ROOT)
-        rd = "" if rd == "." else rd
-        for n in filenames:
-            candidates.append((os.path.join(rd, n) if rd else n).replace(os.sep, "/"))
-    ignored = git_ignored(candidates)
+    # Search only the public entry points, never admin pages or self-tests.
+    aliases = {"quiz/index.html": "quiz quizzes mcq live quiz",
+               "exam/index.html": "exam tests", "assignment/index.html": "assignment coursework"}
+    for url, title, _, mode in ASSESSMENTS:
+        records.append({"t": title, "c": "Assessments", "k": "Assessment", "u": "",
+                        "url": url, "x": aliases[url] + " " + mode, "p": 20})
 
-    for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
-        rel_dir = os.path.relpath(dirpath, ROOT)
-        if rel_dir == ".":
-            rel_dir = ""
-        top = rel_dir.split(os.sep)[0] if rel_dir else ""
-        course = COURSE_BY_DIR.get(top)
+    for title, url, terms in [
+        ("Research mentorship", "research.html#mentorship", "projects proposals templates datasets supervision literature review"),
+        ("Study companion", "learning.html?view=companion", "ask lectures AI hints explanation practice prerequisites"),
+        ("Offline library", "learning.html#offline", "install portal download units offline reading"),
+    ]:
+        records.append({"t": title, "c": "Academic Portal", "u": "", "k": "Page",
+                        "url": url, "x": terms, "p": 20})
 
-        for name in sorted(filenames):
-            if name in SKIP_FILES or name.startswith("."):
-                continue
-            ext = os.path.splitext(name)[1].lower()
-            if ext not in (".html", ".pdf", ".pptx", ".ppt", ".docx", ".ipynb", ".xlsx", ".sql"):
-                continue
-            rel = os.path.join(rel_dir, name) if rel_dir else name
-            if rel in ("index.html", "about.html", "research.html"):
-                continue
-            if rel.replace(os.sep, "/") in ignored:
-                continue
-            if top in ("quiz", "exam"):
-                continue
-            if course and name == "index.html":
-                continue          # already added above
+    for rel in library_files():
+        name = os.path.basename(rel)
+        course = COURSE_BY_DIR.get(rel.split("/")[0])
+        unit = unit_of(rel) or units.get(rel, "")
+        kind = kind_of(rel, name) if course else "Post"
+        title, terms = "", ""
+        if name.lower().endswith(".html"):
+            title, terms = title_and_terms(os.path.join(ROOT, rel))
+            if kind == "Page" and re.match(r"^Lecture[ -]+\d+", title, re.I):
+                kind = "Lecture"
+        elif rel == "Discrete Mathematics/Discrete Math.pdf":
+            kind, title = "Syllabus", "Discrete Mathematical Structures syllabus"
+            terms = "course outcomes 45 lectures"
+        rec = {
+            "t": title or prettify(name),
+            "c": course["title"].replace("&amp;", "&") if course else "Writing",
+            "u": unit, "k": kind, "url": rel,
+            "x": terms, "p": 8 if kind in ("Notes", "Syllabus") else 0,
+        }
+        number = lecture_number(rel, name)
+        if number is None and kind == "Lecture":
+            number = lecture_number(rel, title.replace(":", " "))
+        if number is not None:
+            rec["n"] = number
+        records.append(rec)
 
-            unit = unit_of(rel) if course else ""
-            kind = kind_of(rel, name)
-
-            if ext == ".html":
-                title, terms = title_and_terms(os.path.join(ROOT, name if not rel_dir else rel))
-                if not title:
-                    title = prettify(name)
-            else:
-                title, terms = prettify(name), ""
-
-            if top == "blog":
-                cname, kind = "Writing", "Post"
-            elif course:
-                cname = course["title"].replace("&amp;", "&")
-            else:
-                cname = "Portal"
-
-            records.append({
-                "t": title, "c": cname, "u": unit, "k": kind,
-                "url": rel.replace(os.sep, "/"),
-                "x": terms, "p": 8 if kind in ("Notes", "Syllabus") else 0,
-            })
+    codes = {c["dir"]: c["code"] for c in COURSES if c["code"]}
+    for rec in records:
+        code = codes.get(rec["url"].split("/")[0])
+        if code:
+            rec["code"] = code
 
     # Drop empty keyword fields to keep the file small.
     for r in records:
@@ -282,9 +326,16 @@ def build():
             del r["u"]
 
     payload = {"built": True, "count": len(records), "records": records}
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if check:
+        with open(OUT, encoding="utf-8") as fh:
+            if data != fh.read():
+                sys.exit("Search index is stale. Run ./tools/build.sh and include the rebuilt index.")
+        print(f"Search index is current ({len(records)} records).")
+        return
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
+        fh.write(data)
 
     size = os.path.getsize(OUT)
     print(f"indexed {len(records)} records -> assets/search-index.json ({size/1024:.1f} KB)")
@@ -295,4 +346,6 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Verify the index without writing")
+    build(check=parser.parse_args().check)

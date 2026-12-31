@@ -3,6 +3,19 @@
   'use strict';
   const one = selector => document.querySelector(selector);
   const all = selector => Array.from(document.querySelectorAll(selector));
+  // Remember the last page opened, without inferring completion from a visit.
+  if (one('.dm .notes #practice')) {
+    const remember = () => {
+      try {
+        const root = new URL(document.documentElement.dataset.base, location.href);
+        const relative = decodeURIComponent(location.pathname.slice(root.pathname.length));
+        if (relative.startsWith('Discrete Mathematics/')) {
+          localStorage.setItem('portal-last-CSEG2006', relative);
+        }
+      } catch (_) { /* Private browsing / unavailable storage. */ }
+    };
+    window.addEventListener('pageshow', remember);
+  }
   const field = one('#find');
   if (field) {
     const normalize = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ');

@@ -69,6 +69,14 @@ const TOOLS = [
 // one section to another. It lives only as long as the page does.
 let internalClipboard = "";
 
+// Firebase may switch accounts while the page stays open. The clipboard and
+// dialogs are module-wide and could otherwise retain another student's work.
+export function resetEditorSession() {
+  internalClipboard = "";
+  for (const dialog of [mathModal, symbolModal, tableModal]) dialog?.destroy();
+  mathModal = symbolModal = tableModal = null;
+}
+
 const BLOCK_SELECTOR = [...AUTHORED_BLOCKS].map((t) => t.toLowerCase()).join(",");
 
 // ---------------------------------------------------------------------------
@@ -578,6 +586,7 @@ function buildMathModal() {
   });
 
   return {
+    destroy() { close(); el.remove(); },
     open(onInsert) {
       cb = onInsert;
       src.value = "";
@@ -641,6 +650,7 @@ function buildSymbolModal() {
   });
 
   return {
+    destroy() { close(); el.remove(); },
     open(onInsert) { cb = onInsert; el.classList.remove("hidden"); },
   };
 }
@@ -721,6 +731,7 @@ function buildTableModal() {
   });
 
   return {
+    destroy() { close(); el.remove(); },
     open(onInsert) {
       cb = onInsert;
       paint();
