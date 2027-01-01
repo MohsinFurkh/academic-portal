@@ -9,6 +9,15 @@ Every figure here is taken from the existing pages; nothing is invented.
 # Keep it out of study downloads, lecture retrieval and companion links.
 ASSESSMENT_FORMS = {"Database Systems/database_lab_viva.html"}
 
+# Stable IDs shared by course links and browser-local learning records.
+IDS = {
+    "Discrete Mathematics": "math", "Machine Learning Foundations": "ml",
+    "Devops Overview": "overview", "DevOps": "devops", "DevOps Automation": "automation",
+    "Modeling and Simulation": "simulation", "Research Methodology": "research",
+    "Python Programming": "python", "Object Oriented Programming": "java",
+    "C Programming": "c", "Database Systems": "database", "Data Structures and Algorithms": "dsa",
+}
+
 SESSIONS = [
     {
         "key": "current",
@@ -56,6 +65,8 @@ COURSES = [
         "dir": "Discrete Mathematics",
         "title": "Discrete Mathematics",
         "code": "CSEG2006",
+        "audience": "B.Tech AI/ML",
+        "aliases": "BTech",
         "field": "Core CS",
         "session": "current",
         "status": "current",
@@ -63,6 +74,21 @@ COURSES = [
                 "induction, counting, graph theory and network science with worked examples "
                 "and interactive exercises.",
         "meta": ["7 units", "45 lectures"],
+    },
+
+    {
+        "dir": "Data Structures and Algorithms",
+        "title": "Data Structures &amp; Algorithms",
+        # CSEG2079 applies to the B.Tech section only. Keep the shared DSA ID.
+        "code": "",
+        "search_code": "CSEG2079",
+        "audience": "MSc Data Science · B.Tech CSE (CSEG2079)",
+        "aliases": "DSA Algorithms and Data Structures BTech",
+        "field": "Core CS",
+        "session": "current",
+        "status": "current",
+        "desc": "Interactive lessons on arrays, stacks, queues and algorithm design.",
+        "meta": ["9 topics", "3 published"],
     },
 
     # ---- Open ------------------------------------------------------------
@@ -193,14 +219,6 @@ COURSES = [
     },
 
     # ---- Archive ----------------------------------------------------------
-    {
-        "dir": "Data Structures and Algorithms",
-        "title": "Data Structures &amp; Algorithms",
-        "code": "", "field": "Core CS", "session": "archive", "status": "archived",
-        "desc": "Arrays, stacks and queues, and algorithm design techniques are "
-                "published; the remaining topics are listed but not yet written.",
-        "meta": ["9 topics", "3 published"],
-    },
     {"dir": "Operating Systems", "title": "Operating Systems", "code": "",
      "field": "Core CS", "session": "archive", "status": "empty",
      "desc": "No material published yet.", "meta": []},

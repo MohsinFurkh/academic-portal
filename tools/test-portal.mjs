@@ -290,6 +290,11 @@ async function checkSearch(page) {
   await page.keyboard.press("/");
   assert.ok(await focused(page, "#portal-search-hero"), "Slash did not focus the home search");
   for (const [query, file] of [["CSEG2006 truth tables", truth], ["quiz", "quiz/index.html"],
+    ["DSA", "Data Structures and Algorithms/index.html"],
+    ["CSEG2079 arrays", "Data Structures and Algorithms/Arrays.html"],
+    ["MSc Data Science", "Data Structures and Algorithms/index.html"],
+    ["B.Tech CSE", "Data Structures and Algorithms/index.html"],
+    ["BTech AI/ML", "Discrete Mathematics/index.html"],
     ["assignment", "assignment/index.html"], ["class test", "exam/index.html"],
     ["study companion", "learning.html?view=companion"], ["offline library", "learning.html#offline"],
     ["research mentorship", "research.html#mentorship"],

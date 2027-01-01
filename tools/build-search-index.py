@@ -265,7 +265,8 @@ def build(check=False):
             "c": c["title"].replace("&amp;", "&"),
             "u": "", "k": "Course",
             "url": c["dir"] + "/index.html",
-            "x": " ".join([c["code"], c["field"].replace("&amp;", "&"), c["desc"]]),
+            "x": " ".join([c["code"], c["field"].replace("&amp;", "&"), c["desc"],
+                           c.get("audience", ""), c.get("aliases", "")]).strip(),
             "p": 30,
         })
 
@@ -310,7 +311,7 @@ def build(check=False):
             rec["n"] = number
         records.append(rec)
 
-    codes = {c["dir"]: c["code"] for c in COURSES if c["code"]}
+    codes = {c["dir"]: c.get("search_code", c["code"]) for c in COURSES}
     for rec in records:
         code = codes.get(rec["url"].split("/")[0])
         if code:

@@ -345,22 +345,49 @@
       revision.href = destination(course, (item || next(course))?.unit, "revision");
     });
   }
-  function mountHome() {
-    const math = courses.find(c => c.id === "math");
-    const picker = document.getElementById("lecture-picker");
-    const link = document.getElementById("my-learning");
-    const revision = document.getElementById("home-revision");
-    const progress = node("span","learn-home-count");
-    link.append(progress);
-    const update = () => {
-      const item = byPath.get(decodeURIComponent(picker.value));
-      revision.href = destination(math, item?.unit, "revision");
-      if (item) document.getElementById("home-companion").href = companionLink(item);
-      const n = count(math);
-      progress.textContent = n ? n + "/" + math.items.length : "";
-    };
+  function mountHome(panel) {
+    const course = courses.find(c => c.id === panel.dataset.course);
+    const picker = panel.querySelector("select");
+    if (!course || !picker?.options.length) return;
+    const control = name => document.getElementById(picker.id.replace("lecture-picker", name));
+    const open = control("study-open");
+    const progress = node("span", "learn-home-count");
+    control("my-learning").append(progress);
+    // Resolve only published paths from this guide. Stored paths never become links.
+    const items = Array.from(picker.options, option => byPath.get(decodeURIComponent(option.value)));
+    let previous;
+    function display() {
+      const option = picker.selectedOptions[0];
+      const item = items[picker.selectedIndex];
+      const resume = !!previous && previous === item;
+      control("lecture-label").textContent = option.dataset.label;
+      control("lecture-title").textContent = option.textContent.split(" · ").slice(1).join(" · ");
+      open.href = option.value;
+      open.firstElementChild.textContent = (resume ? "Resume " : previous ? "Open " : "Start ") + panel.dataset.noun;
+      control("study-practice").href = option.dataset.practice;
+      control("study-recent").hidden = !resume;
+      control("home-revision").href = destination(course, item?.unit, "revision");
+      if (item) control("home-companion").href = companionLink(item);
+    }
+    function update() {
+      const stored = last(course);
+      // A change in another course must not disturb a selection in this one.
+      if (previous !== stored) {
+        previous = stored;
+        picker.selectedIndex = Math.max(0, items.indexOf(stored));
+        display();
+      }
+      const n = count(course);
+      progress.textContent = n ? n + "/" + course.items.length : "";
+    }
+    control("forget-lecture").addEventListener("click", () => {
+      write(lastKey(course), null);
+      update();
+      picker.focus();
+    });
+    picker.hidden = false;
+    picker.addEventListener("change", display);
     listeners.add(update);
-    picker.addEventListener("lecturechange", update);
   }
 
   window.portalStudy = {courses, eligible, companionLink, current, url, get, set, count, last, next, lastKey, write, destination,
@@ -373,7 +400,7 @@
     if (current.course.id !== "math") window.addEventListener("pageshow", () =>
       write(lastKey(current.course), current.path));
   } else if (guide) mountGuide(guide);
-  else if (document.getElementById("my-learning")) mountHome();
+  else if (document.getElementById("my-learning")) document.querySelectorAll(".study__course").forEach(mountHome);
   else if (document.documentElement.dataset.reader === "ml" && typeof window.refresh === "function") {
     listeners.add(window.refresh);
   }

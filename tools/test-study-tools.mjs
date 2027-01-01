@@ -194,6 +194,62 @@ async function mathAndHome(context) {
   await flags(page, row, {review:true});
 }
 
+async function activeCourses(context) {
+  const page = await tab(context, 320);
+  await open(page, "index.html");
+  const cards = ".study__course[data-course]";
+  assert.deepEqual(await page.$$eval(cards, nodes => nodes.map(n => n.dataset.course)), ["math","dsa"]);
+  await visible(page, '.study__course[data-course="math"] #lecture-picker');
+  await visible(page, '.study__course[data-course="dsa"] #dsa-lecture-picker');
+  const picker = "#dsa-lecture-picker";
+  const paths = ["Arrays", "StacksQueues", "AlgorithmDesign"].map(name =>
+    "Data Structures and Algorithms/" + name + ".html");
+  const options = await page.$$eval(picker + " option", nodes => nodes.map(n => n.value));
+  assert.deepEqual(options.map(decodeURIComponent), paths, "Offer only published DSA topics");
+  const unit = base + "learning.html?course=dsa&unit=1";
+  const practice = unit + "&view=revision#practice";
+  assert.equal(new URL(await href(page, "#dsa-my-learning")).searchParams.get("course"), "dsa");
+  for (const [i, option] of options.entries()) {
+    await page.select(picker, option);
+    assert.equal(await href(page, "#dsa-study-open"), base + paths[i]);
+    assert.equal(await href(page, "#dsa-study-practice"), practice);
+    assert.equal(await href(page, "#dsa-home-revision"), unit + "&view=revision");
+    assert.equal(await href(page, "#dsa-home-companion"), unit + "&view=companion&lesson=" + (i + 1));
+    assert.equal(await href(page, "#study-open"), base + first);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <=
+      document.documentElement.clientWidth + 1), paths[i] + " overflows on mobile");
+  }
+  assert.equal(await local(page, "portal-last-dsa"), null, "Selecting a topic is not a visit");
+  await Promise.all([page.waitForNavigation(), press(page, "#dsa-study-practice")]);
+  assert.equal(page.url(), practice);
+  await visible(page, "#practice .learn-exercise details");
+
+  // A returning student can have a saved position in both courses.
+  await page.evaluate((mathPath, dsaPath) => {
+    localStorage.setItem("portal-last-CSEG2006", mathPath);
+    localStorage.setItem("portal-last-dsa", dsaPath);
+  }, math, paths[2]);
+  await open(page, "index.html");
+  await visible(page, "#forget-lecture");
+  await visible(page, "#dsa-forget-lecture");
+  assert.equal(await href(page, "#study-open"), base + math);
+  assert.equal(await href(page, "#dsa-study-open"), base + paths[2]);
+  assert.equal(await href(page, "#dsa-home-companion"), unit + "&view=companion&lesson=3");
+  await press(page, "#forget-lecture");
+  assert.equal(await local(page, "portal-last-CSEG2006"), null);
+  assert.equal(await local(page, "portal-last-dsa"), paths[2]);
+  assert.equal(await href(page, "#dsa-study-open"), base + paths[2]);
+  await open(page, math);
+  await wait(page, path => localStorage.getItem("portal-last-CSEG2006") === path, math);
+  await open(page, "index.html");
+  await press(page, "#dsa-forget-lecture");
+  assert.equal(await local(page, "portal-last-dsa"), null);
+  assert.equal(await local(page, "portal-last-CSEG2006"), math);
+  await page.reload();
+  assert.equal(await href(page, "#dsa-study-open"), base + paths[0]);
+  assert.equal(await href(page, "#study-open"), base + math);
+}
+
 async function notes(context) {
   const a = await tab(context);
   const b = await tab(context);
@@ -472,6 +528,7 @@ async function roadmap(context) {
 try {
   await test("all 12 public course guides and their roadmap, revision and saved links", guides);
   await test("home, independent flags, progress, notes and forgetting the last visit", mathAndHome);
+  await test("mobile active courses, DSA study links and independent resume and forget", activeCourses);
   await test("cross-tab updates, local notes, conflicts, cancellation, editing and deletion", notes);
   await test("blocked storage keeps drafts visible and avoids false saved state", unavailable);
   for (const phase of ["A", "B"]) {

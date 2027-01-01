@@ -164,7 +164,9 @@
       if (inTitle === 0) total += 12;                   // title starts with it
       else if (inTitle > 0) {
         total += /\W/.test(rec._t.charAt(inTitle - 1)) ? 8 : 6;
-      } else total += 2;                                // matched elsewhere
+      } else if (rec.k === "Course" && rec._h.split(/\s+/).includes(term)) {
+        total += 4; // A programme name like CSE outranks the prefix in CSEG2006.
+      } else total += 2;
     }
     if (rec.p) total += rec.p;                          // per-record priority
     return total;
@@ -453,9 +455,7 @@
     targets.forEach(function (t) { io.observe(t); });
   }
 
-  /* --- 5  Study home ----------------------------------------------------
-     Only a relative lesson path is stored. Titles, links and practice URLs
-     always come from the current course guide, including after a rename. */
+  /* --- 5  Course library ----------------------------------------------- */
   function initStudy() {
     var library = document.getElementById("courses");
     if (!library || !library.matches("details.library")) return;
@@ -470,49 +470,6 @@
     window.addEventListener("hashchange", revealLibrary);
     document.querySelectorAll('a[href="#courses"],a[href="index.html#courses"]').forEach(function (link) {
       link.addEventListener("click", function () { library.open = true; });
-    });
-
-    var picker = document.getElementById("lecture-picker");
-    if (!picker || !picker.options.length) return;
-    var open = document.getElementById("study-open");
-    var practice = document.getElementById("study-practice");
-    var recent = document.getElementById("study-recent");
-    var last = "";
-    function display() {
-      var item = picker.selectedOptions[0];
-      if (!item) return;
-      var resume = item.value === last;
-      document.getElementById("lecture-label").textContent = item.dataset.label;
-      document.getElementById("lecture-title").textContent = item.textContent.split(" · ").slice(1).join(" · ");
-      open.href = item.value;
-      open.firstElementChild.textContent = resume ? "Resume lecture" : last ? "Open lecture" : "Start lecture";
-      practice.href = item.dataset.practice;
-      recent.hidden = !resume;
-      picker.dispatchEvent(new Event("lecturechange"));
-    }
-    function restore() {
-      var stored;
-      try { stored = localStorage.getItem("portal-last-CSEG2006"); } catch (_) {}
-      var entry = Array.from(picker.options).find(function (option) {
-        return decodeURIComponent(option.value) === stored;
-      });
-      last = entry ? entry.value : "";
-      picker.selectedIndex = entry ? entry.index : 0;
-      display();
-    }
-    document.getElementById("forget-lecture").addEventListener("click", function () {
-      try { localStorage.removeItem("portal-last-CSEG2006"); } catch (_) {}
-      last = "";
-      picker.selectedIndex = 0;
-      display();
-      picker.focus();
-    });
-    picker.hidden = false;
-    picker.addEventListener("change", display);
-    restore();
-    window.addEventListener("pageshow", function (event) { if (event.persisted) restore(); });
-    window.addEventListener("storage", function (event) {
-      if (!event.key || event.key === "portal-last-CSEG2006") restore();
     });
   }
 

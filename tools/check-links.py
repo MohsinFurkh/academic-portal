@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = "assets/search-index.json"
@@ -21,6 +21,7 @@ class Page(HTMLParser):
     def __init__(self):
         super().__init__()
         self.targets = set()
+        self.revision_targets = set()
         self.links = []
 
     def handle_starttag(self, tag, attrs):
@@ -47,6 +48,10 @@ def read_page(path):
     # This interactive page builds one section per ALGO_DATA entry at runtime.
     if path == "Data Structures and Algorithms/AlgorithmDesign.html" and 'id="${data.id}"' in html:
         page.targets.update(re.findall(r"""(?m)^\s*id:\s*['"]([\w-]+)['"]""", html))
+    # The learning page creates these sections only in the unit revision view.
+    if path == "learning.html" and 'src="assets/learning-page.js"' in html:
+        script = (ROOT / "assets/learning-page.js").read_text(encoding="utf-8")
+        page.revision_targets.update(re.findall(r'\.id = "(practice|diagnostic)"', script))
     return page
 
 
@@ -68,6 +73,8 @@ def check(source, url, files, pages):
         return f"missing file {target}"
     fragment = unquote(parts.fragment.split(":~:")[0])
     if fragment and target in pages and fragment not in pages[target].targets:
+        if fragment in pages[target].revision_targets and parse_qs(parts.query).get("view") == ["revision"]:
+            return None
         return f"missing anchor #{fragment} in {target}"
     return None
 

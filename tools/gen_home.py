@@ -3,54 +3,74 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bs4 import BeautifulSoup
 import shell as S
-from catalogue import SESSIONS, COURSES, by_session
+from catalogue import SESSIONS, COURSES, IDS, by_session
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DESC = ("Lecture notes, slide decks, class tests, quizzes, assignments and reading "
-        "for B.Tech and M.Tech Computer Science students at UPES. Course materials "
+        "for B.Tech, MSc and M.Tech students at UPES. Course materials "
         "by Mohsin Furkh Dar, Assistant Professor, School of Computer Science.")
 
 
-def lecture_picker(course):
-    """Use the live course guide's sequence, titles and practice links."""
+def active_course(course):
+    """Build a picker from published guide links, retaining the guide's numbering."""
     folder = course["dir"]
+    cid = IDS[folder]
+    prefix = "" if cid == "math" else cid + "-"  # Preserve existing homepage IDs.
     with open(os.path.join(ROOT, folder, "index.html"), encoding="utf-8") as fh:
         guide = BeautifulSoup(fh, "html.parser")
+    units = guide.select("section.group[id^=unit-]")
+    noun = "lecture" if units else "topic"
+    learning = "learning.html?course=" + cid
     groups, lessons = [], []
-    for unit in guide.select("section.group[id^=unit-]"):
-        label = unit.select_one(".unit-meta .label").get_text(strip=True)
-        group = label + " · " + unit.h2.get_text(strip=True)
+    for index, unit in enumerate(units or guide.select("#content .unit"), 1):
+        if units:
+            label = unit.select_one(".unit-meta .label").get_text(strip=True)
+            group = label + " · " + unit.h2.get_text(strip=True)
+        else:
+            group = unit.select_one(".unit__title").get_text(strip=True)
         options = []
         for row in unit.select(".entry"):
-            item = row.select_one(".entry__title")
+            item = row.select_one("a.entry__title[href]")
+            if not item:
+                continue
             title = item.get_text(" ", strip=True)
             n = row.select_one(".entry__no").get_text(strip=True)
             href = folder + "/" + item["href"]
-            practice = folder + "/" + row.select_one('a[href$="#practice"]')["href"]
-            loc = f"{label} · Lecture {n}"
+            exercise = row.select_one('a[href$="#practice"]')
+            practice = (folder + "/" + exercise["href"] if exercise else
+                        f"{learning}&unit={index}&view=revision#practice")
+            loc = f"{label} · Lecture {n}" if units else f"Topic {n}"
             lessons.append((loc, title, href, practice))
             options.append(f'<option value="{S.esc(href)}" data-label="{S.esc(loc)}" '
                            f'data-practice="{S.esc(practice)}">{n} · {S.esc(title)}</option>')
-        groups.append(f'<optgroup label="{S.esc(group)}">' + "\n".join(options) + '</optgroup>')
+        if options:
+            groups.append(f'<optgroup label="{S.esc(group)}">' + "\n".join(options) + '</optgroup>')
     loc, title, href, practice = lessons[0]
-    return f"""<div class="study__picker">
-<span id="lecture-label">{S.esc(loc)}</span>
-<select hidden id="lecture-picker" aria-label="Choose a lecture">{''.join(groups)}</select>
+    audience = course["audience"] + (" · " + course["code"] if course["code"] else "")
+    guide_link = f"All {len(guide.select('.entry'))} {noun}s"
+    roadmap = "learning.html" if cid == "math" else learning
+    return f"""<section class="study__course" data-course="{cid}" data-noun="{noun}" aria-labelledby="{cid}-heading">
+<h2 class="study__title" id="{cid}-heading"><a href="{S.esc(folder)}/index.html">{course['title']}</a></h2>
+<p class="study__audience">{S.esc(audience)}</p>
+<div class="study__picker">
+<span id="{prefix}lecture-label">{S.esc(loc)}</span>
+<select hidden id="{prefix}lecture-picker" aria-label="Choose a {noun} for {course['title']}">{''.join(groups)}</select>
 </div>
-<p id="lecture-title" class="study__lesson" aria-live="polite">{S.esc(title)}</p>
+<p id="{prefix}lecture-title" class="study__lesson" aria-live="polite">{S.esc(title)}</p>
 <div class="study__actions">
-<a class="btn btn--primary" id="study-open" href="{S.esc(href)}"><span>Start lecture</span> {S.icon("arrow")}</a>
-<a class="btn" id="study-practice" href="{S.esc(practice)}">Practice</a>
+<a class="btn btn--primary" id="{prefix}study-open" href="{S.esc(href)}"><span>Start {noun}</span> {S.icon("arrow")}</a>
+<a class="btn" id="{prefix}study-practice" href="{S.esc(practice)}">Practice</a>
 </div>
 <div class="study__guide">
-<a class="link" href="{S.esc(folder)}/index.html">All {len(lessons)} lectures</a>
-<a class="link learn-home" href="learning.html" id="my-learning"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a15 15 0 0 1 8 2 15 15 0 0 1 8-2v14a16 16 0 0 0-8 2 16 16 0 0 0-8-2zM12 7v14"/></svg>My learning</a>
-<a class="link" id="home-revision" href="learning.html?course=math&amp;view=revision">Revision</a>
-<a class="link" id="home-companion" href="learning.html?course=math&amp;view=companion">Study companion</a>
-<a class="link" href="learning.html#offline">Offline library</a>
-<span id="study-recent" hidden>Last opened here <button type="button" class="link" id="forget-lecture">Forget</button></span>
-</div>"""
+<a class="link" href="{S.esc(folder)}/index.html">{guide_link}</a>
+<a class="link learn-home" href="{roadmap}" id="{prefix}my-learning"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a15 15 0 0 1 8 2 15 15 0 0 1 8-2v14a16 16 0 0 0-8 2 16 16 0 0 0-8-2zM12 7v14"/></svg>My learning</a>
+<a class="link" id="{prefix}home-revision" href="{learning}&amp;view=revision">Revision</a>
+<a class="link" id="{prefix}home-companion" href="{learning}&amp;view=companion">Study companion</a>
+<a class="link" href="{roadmap}#offline">Offline library</a>
+<span class="study__recent" id="{prefix}study-recent" hidden>Last opened here <button type="button" class="link" id="{prefix}forget-lecture">Forget</button></span>
+</div>
+</section>"""
 
 
 def course_library():
@@ -137,16 +157,15 @@ def small_row(href, n, title, desc, aside=""):
 
 
 def build(check=False):
-    current = next(c for c in COURSES if c['session'] == 'current')
-    period = next(s["period"] for s in SESSIONS if s["key"] == current["session"])
+    current = "".join(active_course(c) for c in by_session("current"))
+    period = next(s["period"] for s in SESSIONS if s["key"] == "current")
     parts = [S.head("Academic Portal", DESC, depth=0, canonical="", extra_head=S.app_head() + "\n" + S.learning_head(0)), S.masthead(home=True)]
     parts.append(f"""<div class="wrap study-home">
 <div class="study">
-<section class="study__course" aria-label="Current course">
-<p class="label label--accent">{current['code']} <span class="study__slash">/</span> {period}</p>
-<h1><a href="{S.esc(current['dir'])}/index.html">{current["title"]}</a></h1>
-{lecture_picker(current)}
-</section>
+<div class="study__current">
+<h1 class="label label--accent">Current teaching <span class="study__slash">/</span> {period}</h1>
+<div class="study__courses">{current}</div>
+</div>
 <section id="assessments" aria-labelledby="assessment-heading">
 <h2 id="assessment-heading" class="label">Assessments</h2>
 <ul>{assessment_links()}</ul>

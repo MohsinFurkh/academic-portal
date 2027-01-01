@@ -8,17 +8,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from bs4 import BeautifulSoup
-from catalogue import ASSESSMENT_FORMS, COURSES, SESSIONS
+from catalogue import ASSESSMENT_FORMS, COURSES, IDS, SESSIONS
 import shell
 
 ROOT = Path(__file__).resolve().parents[1]
-IDS = {
-    "Discrete Mathematics": "math", "Machine Learning Foundations": "ml",
-    "Devops Overview": "overview", "DevOps": "devops", "DevOps Automation": "automation",
-    "Modeling and Simulation": "simulation", "Research Methodology": "research",
-    "Python Programming": "python", "Object Oriented Programming": "java",
-    "C Programming": "c", "Database Systems": "database", "Data Structures and Algorithms": "dsa",
-}
 NUMBERS = "I II III IV V VI VII VIII IX X".split()
 SHEETS = ROOT / "tools/study"
 BLOCK = re.compile(r'<!-- portal:study -->.*?<!-- /portal:study -->\r?\n?', re.S)
