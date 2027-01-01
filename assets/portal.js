@@ -149,7 +149,7 @@
   }
 
   function score(rec, query, type) {
-    if (query.code && rec.code !== query.code) return 0;
+    if (query.code && rec.code !== query.code && rec.syllabusCode !== query.code) return 0;
     if (query.unit !== undefined && (!query.unit || rec._unit !== query.unit)) return 0;
     if (query.lecture !== undefined && rec.n !== query.lecture) return 0;
     if (type === "Download") {
@@ -276,7 +276,7 @@
                 '<p class="search__group-head">' + escapeHTML(key) + "</p>";
         groups[key].forEach(function (r) {
           var path = [];
-          if (r.code) path.push(escapeHTML(r.code));
+          if (r.code) path.push(escapeHTML(query.code || r.code));
           if (r.u) path.push(escapeHTML(r.u));
           if (r.n !== undefined) path.push("Lecture " + r.n);
           if (r.k && (r.k !== "Lecture" || r.n === undefined)) path.push(escapeHTML(r.k));

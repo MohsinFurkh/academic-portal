@@ -105,7 +105,7 @@ def extract(item, cid):
         raise ValueError("Unexpected study resource " + path)
     page = file.read_text(encoding="utf8")
     doc = BeautifulSoup(page, "html.parser", parse_only=SoupStrainer("body"))
-    root = doc.find("article", class_="notes") if cid == "math" else doc
+    root = doc.find("article", class_="notes") if cid in ("math", "dsa") else doc
     if not root or root.find("input", type=re.compile("^(?:file|password|email)$", re.I)):
         raise ValueError("Review this interactive document before indexing: " + path)
 

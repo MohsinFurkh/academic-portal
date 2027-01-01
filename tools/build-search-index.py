@@ -20,6 +20,7 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from catalogue import COURSES
+from dsa.course import LEGACY
 from gen_home import ASSESSMENTS
 from lesson_navigation import MARKER, READER
 
@@ -230,6 +231,8 @@ def library_files():
         if any(p.startswith(".") for p in rel.split("/")):
             continue
         name = os.path.basename(rel)
+        if top == "Data Structures and Algorithms" and name in LEGACY:
+            continue  # Redirects for old bookmarks only.
         if name in SKIP_FILES or (top != "blog" and name == "index.html"):
             continue
         if os.path.splitext(name)[1].lower() not in {".html", *DOC_KINDS}:
@@ -311,9 +314,14 @@ def build(check=False):
             rec["n"] = number
         records.append(rec)
 
-    codes = {c["dir"]: c.get("search_code", c["code"]) for c in COURSES}
     for rec in records:
-        code = codes.get(rec["url"].split("/")[0])
+        course = COURSE_BY_DIR.get(rec["url"].split("/")[0])
+        if not course:
+            continue
+        code = course.get("search_code", course["code"])
+        if "syllabus_code" in course:
+            rec["syllabusCode"] = course["syllabus_code"]
+            rec["x"] = ("DSA " + rec["x"]).strip()
         if code:
             rec["code"] = code
 

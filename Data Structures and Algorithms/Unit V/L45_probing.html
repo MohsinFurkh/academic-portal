@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en" data-base="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L45 · Open addressing and deletion · Mohsin Furkh Dar</title>
+<meta name="description" content="A small device has room for a fixed array of records but no separate list nodes. A collision sends a key to another slot. How can a later lookup know when to stop?">
+<meta name="author" content="Mohsin Furkh Dar">
+<link rel="canonical" href="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20V/L45_probing.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Mohsin Furkh Dar — Academic Portal">
+<meta property="og:title" content="L45 · Open addressing and deletion">
+<meta property="og:description" content="A small device has room for a fixed array of records but no separate list nodes. A collision sends a key to another slot. How can a later lookup know when to stop?">
+<meta property="og:url" content="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20V/L45_probing.html">
+<meta property="og:image" content="https://mohsinfurkh.github.io/academic-portal/images/profile_pic.jpg">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131211" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../images/icon.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<link rel="stylesheet" href="../../assets/portal.css">
+<script>(function(){try{var t=localStorage.getItem("portal-theme");if(!t)t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../Discrete%20Mathematics/assets/course.css">
+<link rel="stylesheet" href="../../assets/dsa.css">
+<script defer src="../../assets/dsa.js"></script>
+<!-- portal:study -->
+<link rel="stylesheet" href="../../assets/learning.css">
+<script defer src="../../assets/learning-index.js"></script>
+<script defer src="../../assets/learning.js"></script>
+<!-- /portal:study -->
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="masthead">
+<div class="wrap masthead__inner">
+<a class="brand" href="../../index.html">
+<span class="brand__name">Mohsin Furkh Dar</span>
+<span class="brand__role">Assistant Professor &middot; UPES</span>
+</a>
+<nav id="site-nav" class="nav" data-open="false" aria-label="Main">
+<ul style="display:contents"><li><a class="nav__link" href="../../index.html#courses" aria-current="page">Courses</a></li><li><a class="nav__link" href="../../index.html#assessments">Assessments</a></li><li><a class="nav__link" href="../../research.html">Research</a></li><li><a class="nav__link" href="../../blog/index.html">Blog</a></li><li><a class="nav__link" href="../../about.html">About</a></li></ul>
+</nav>
+
+<div class="masthead__tools">
+<button class="icon-btn search-toggle" type="button" aria-expanded="false"
+        aria-controls="masthead-search" aria-label="Search the portal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg></button>
+<button class="icon-btn theme-toggle" type="button" aria-label="Switch theme">
+<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+</button>
+<button class="icon-btn nav-toggle" type="button" aria-expanded="false"
+        aria-controls="site-nav" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+</div>
+</div>
+<div class="masthead__search" id="masthead-search" data-open="false">
+<div class="wrap"><div class="search" data-search data-open="false" data-has-query="false">
+<div class="search__field">
+<svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg>
+<input class="search__input" type="search" id="portal-search-nav" role="combobox"
+       aria-expanded="false" aria-controls="portal-results-nav" aria-autocomplete="list"
+       autocomplete="off" spellcheck="false"
+       placeholder="Search courses, topics and resources" aria-label="Search courses, topics and resources">
+<button class="search__clear" type="button" aria-label="Clear search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+<kbd class="search__hint">/</kbd>
+</div>
+<div class="search__panel" id="portal-results-nav" role="listbox" aria-label="Search results"></div>
+</div>
+</div>
+</div>
+</header>
+<main id="main">
+
+<div class="wrap dm dsa">
+<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="../../index.html#courses">Courses</a></li><li><a href="../index.html">Data Structures &amp; Algorithms</a></li><li><a href="../index.html#unit-V">Unit V</a></li><li>Lecture 45</li></ol></nav>
+<header class="page-head"><p class="label label--accent">Unit V &nbsp; / &nbsp; Hash tables and graphs &nbsp; / &nbsp; Lecture 45 of 60</p>
+<h1 class="page-head__title">Open addressing and deletion</h1><p class="lead">A small device has room for a fixed array of records but no separate list nodes. A collision sends a key to another slot. How can a later lookup know when to stop?</p></header>
+<div class="split"><aside class="split__aside"><p class="label">In this lecture</p><nav class="toc" aria-label="In this lecture"><a class="toc__link" href="#ideas">Concepts</a><a class="toc__link" href="#trace">Step through</a><a class="toc__link" href="#activity">Explore</a><a class="toc__link" href="#example">Worked example</a><a class="toc__link" href="#method">Implementation</a><a class="toc__link" href="#practice">Practice</a></nav></aside><article class="notes">
+<section id="ideas"><span class="label">Concepts</span><h2>Probe sequences</h2>
+<p>Open addressing keeps each live entry in a table slot. Linear probing visits (h(k) + i) mod m for i = 0, …, m − 1. It wraps at the end and examines every slot at most once. Consecutive occupied slots can form long clusters.</p><h3>Three states</h3><p>An EMPTY slot has never held an entry since the last rebuild. A FULL slot has a key to compare. A DELETED slot, or tombstone, may precede another key on its probe path. Searches continue over tombstones and stop at an empty slot or after m probes.</p>
+<h3>Insert without duplicates</h3><p>Remember the first tombstone encountered while probing. Keep checking for the same key until an empty slot or a full cycle. Update an existing key in place. Otherwise reuse the saved tombstone, or use the empty slot if there was no tombstone.</p>
+<h3>Other collision strategies</h3><p>Quadratic probing uses offsets such as i² and may visit only part of the table. Double hashing uses a second hash for a stride. The stride must be relatively prime to m to reach every slot. Even with good hashing, open addressing slows as free slots disappear.</p>
+</section>
+<section id="trace"><span class="label">Step by step</span><h2>Insert 16 into a five-slot table, then delete 11 and look up 16 again.</h2>
+<div class="trace"><ol><li><div class="cells"><span class="cell">·</span><span class="cell hot">6</span><span class="cell">11</span><span class="cell">·</span><span class="cell">·</span></div><p>16 mod 5 = 1. Slot 1 already contains 6.</p></li><li><div class="cells"><span class="cell">·</span><span class="cell">6</span><span class="cell hot">11</span><span class="cell">·</span><span class="cell">·</span></div><p>Probe slot 2. Key 11 is a second collision.</p></li><li><div class="cells"><span class="cell">·</span><span class="cell">6</span><span class="cell">11</span><span class="cell hot">16</span><span class="cell">·</span></div><p>Slot 3 is empty, so insert 16 here.</p></li><li><div class="cells"><span class="cell">·</span><span class="cell">6</span><span class="cell hot">×</span><span class="cell">16</span><span class="cell">·</span></div><p>Delete 11 and mark slot 2 with a tombstone ×.</p></li><li><div class="cells"><span class="cell">·</span><span class="cell hot">6</span><span class="cell hot">×</span><span class="cell">16</span><span class="cell">·</span></div><p>Looking up 16 starts at slot 1. Keep going at × because it once held a key.</p></li><li><div class="cells"><span class="cell">·</span><span class="cell">6</span><span class="cell">×</span><span class="cell hot">16</span><span class="cell">·</span></div><p>The third probe finds 16. A future insertion may reuse slot 2.</p></li></ol></div></section>
+<section id="activity"><span class="label">Interactive visualisation</span>
+<h2>Try a different input</h2><div class="lab sandbox" data-model="45" hidden></div>
+<noscript>Enable JavaScript to change inputs. You can still follow the steps and solve the questions on this page.</noscript></section>
+<section id="example"><span class="label">Worked example</span><h2>In a seven-slot table, insert 5, 12 and 19 using linear probing. Delete 12, then look for 19.</h2><ol><li>All three keys have home index 5. Key 5 occupies index 5 and key 12 advances to index 6.</li><li>Key 19 sees both occupied slots and wraps to slot 0.</li><li>Mark slot 6 DELETED. Searching for 19 now probes 5, 6 and 0 before matching.</li><li>Marking slot 6 EMPTY would cut the search short and make the existing key appear missing.</li></ol></section>
+<section id="method"><span class="label">Implementation</span><h2>From the idea to code</h2><pre tabindex="0" aria-label="Code listing"><code>#include &lt;stddef.h&gt;
+typedef enum { EMPTY, FULL, DELETED } State;
+typedef struct { unsigned key; State state; } Slot;
+
+// Return m for a miss. The array has m slots.
+size_t find(const Slot a[], size_t m, unsigned key) {
+    if (m == 0) return 0;
+    size_t p = key % m;
+    for (size_t i = 0; i &lt; m; ++i) {
+        if (a[p].state == EMPTY) return m;
+        if (a[p].state == FULL &amp;&amp; a[p].key == key)
+            return p;
+        if (++p == m) p = 0;
+    }
+    return m;
+}</code></pre></section>
+<section id="practice"><span class="label">Practice</span><h2>Check your reasoning</h2>
+<div class="exercise"><span class="label">Warm-up</span><p>For a table of size 8, list the first four linear probes starting at 6.</p>
+<details><summary>Show solution</summary><p>The indices are 6, 7, 0 and 1. Modulo reduces 8 to 0.</p></details></div><div class="exercise"><span class="label">Apply</span><p>A ten-slot table has no EMPTY cells but has two tombstones. How should an unsuccessful lookup finish?</p>
+<details><summary>Show solution</summary><p>Limit the search to ten probes. Encountering a tombstone gives no proof of absence. A full cycle checks all candidate slots.</p></details></div><div class="exercise"><span class="label">Challenge</span><p>Double hashing starts at 1 in a table of size 12 with stride 4. Which slots are reachable? Suggest a better stride.</p>
+<details><summary>Show solution</summary><p>The sequence repeats 1, 5, 9, 1. Since gcd(4, 12) = 4 it reaches only three slots. Stride 5 is coprime to 12 and reaches all twelve.</p></details></div></section>
+<nav class="pager" aria-label="Adjacent lessons"><a href="L44_chaining.html"><span>Lecture 44</span>Collisions and separate chaining</a><a href="L46_load-factor.html"><span>Lecture 46</span>Load factor, resizing and symbol tables</a></nav></article></div></div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div class="site-footer__grid">
+<div>
+<p class="site-footer__name">Mohsin Furkh Dar</p>
+<p class="site-footer__role">Assistant Professor<br>School of Computer Science, UPES</p>
+</div>
+<div>
+<p class="site-footer__col-head">Portal</p>
+<div class="site-footer__links">
+<a href="../../index.html#courses">Courses</a>
+<a href="../../research.html">Research</a>
+<a href="../../blog/index.html">Blog</a>
+<a href="../../about.html">About</a>
+<a href="../../quiz/index.html">Classroom quiz</a>
+<a href="../../exam/index.html">Class test</a>
+<a href="../../assignment/index.html">Assignments</a>
+</div>
+</div>
+<div>
+<p class="site-footer__col-head">Elsewhere</p>
+<div class="site-footer__links">
+<a href="mailto:mohsin.dar@ddn.upes.ac.in">Email</a>
+<a href="https://scholar.google.com/citations?user=DGm9l2wAAAAJ&hl=en" rel="noopener">Google Scholar</a>
+<a href="https://orcid.org/0000-0003-1756-9087" rel="noopener">ORCID</a>
+<a href="https://www.linkedin.com/in/mohsinfurkh/" rel="noopener">LinkedIn</a>
+<a href="https://github.com/mohsinfurkh" rel="noopener">GitHub</a>
+<a href="https://mohsinfurkh.github.io/" rel="noopener">Portfolio</a>
+</div>
+</div>
+</div>
+<div class="site-footer__base">
+<span>&copy; 2026 Mohsin Furkh Dar</span>
+<span>School of Computer Science &middot; UPES</span>
+</div>
+</div>
+</footer>
+<script src="../../assets/portal.js" defer></script>
+</body>
+</html>

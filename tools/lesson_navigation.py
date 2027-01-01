@@ -31,7 +31,7 @@ def reader(path):
     return {
         "Machine Learning Foundations": "ml", "Modeling and Simulation": "notes",
         "DevOps Automation": "automation", "DevOps": "devops", "Devops Overview": "overview",
-        "Object Oriented Programming": "oop", "Data Structures and Algorithms": "dsa",
+        "Object Oriented Programming": "oop",
     }.get(folder, "standard")
 
 
@@ -39,7 +39,7 @@ def lesson_sets():
     records = json.loads((ROOT / "assets/search-index.json").read_text(encoding="utf-8"))["records"]
     for course in COURSES:
         folder = course["dir"]
-        if course["status"] == "empty" or folder == "Discrete Mathematics":
+        if course["status"] == "empty" or folder in ("Discrete Mathematics", "Data Structures and Algorithms"):
             continue  # Already uses the full portal navigation and lecture pager.
         guide = Path(folder, "index.html")
         soup = BeautifulSoup((ROOT / guide).read_text(encoding="utf-8"), "html.parser")
@@ -53,9 +53,7 @@ def lesson_sets():
             if path.parts[0] != folder or path.suffix != ".html" or path == guide:
                 continue
             kind = rec["k"]
-            if folder == "Data Structures and Algorithms":
-                kind = "Topic"
-            elif kind == "Page":
+            if kind == "Page":
                 kind = path.stem
             if folder == "Research Methodology" and kind == "Notes" and "n" not in rec:
                 kind = "Unit notes"

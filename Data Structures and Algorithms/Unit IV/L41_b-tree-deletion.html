@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en" data-base="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L41 · B-tree deletion and page access · Mohsin Furkh Dar</title>
+<meta name="description" content="Deleting a record from a minimally occupied page can leave too few keys. A top-down deletion prepares a child before entering it, so the eventual removal has enough room to preserve the minimum.">
+<meta name="author" content="Mohsin Furkh Dar">
+<link rel="canonical" href="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20IV/L41_b-tree-deletion.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Mohsin Furkh Dar — Academic Portal">
+<meta property="og:title" content="L41 · B-tree deletion and page access">
+<meta property="og:description" content="Deleting a record from a minimally occupied page can leave too few keys. A top-down deletion prepares a child before entering it, so the eventual removal has enough room to preserve the minimum.">
+<meta property="og:url" content="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20IV/L41_b-tree-deletion.html">
+<meta property="og:image" content="https://mohsinfurkh.github.io/academic-portal/images/profile_pic.jpg">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131211" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../images/icon.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<link rel="stylesheet" href="../../assets/portal.css">
+<script>(function(){try{var t=localStorage.getItem("portal-theme");if(!t)t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../Discrete%20Mathematics/assets/course.css">
+<link rel="stylesheet" href="../../assets/dsa.css">
+<script defer src="../../assets/dsa.js"></script>
+<!-- portal:study -->
+<link rel="stylesheet" href="../../assets/learning.css">
+<script defer src="../../assets/learning-index.js"></script>
+<script defer src="../../assets/learning.js"></script>
+<!-- /portal:study -->
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="masthead">
+<div class="wrap masthead__inner">
+<a class="brand" href="../../index.html">
+<span class="brand__name">Mohsin Furkh Dar</span>
+<span class="brand__role">Assistant Professor &middot; UPES</span>
+</a>
+<nav id="site-nav" class="nav" data-open="false" aria-label="Main">
+<ul style="display:contents"><li><a class="nav__link" href="../../index.html#courses" aria-current="page">Courses</a></li><li><a class="nav__link" href="../../index.html#assessments">Assessments</a></li><li><a class="nav__link" href="../../research.html">Research</a></li><li><a class="nav__link" href="../../blog/index.html">Blog</a></li><li><a class="nav__link" href="../../about.html">About</a></li></ul>
+</nav>
+
+<div class="masthead__tools">
+<button class="icon-btn search-toggle" type="button" aria-expanded="false"
+        aria-controls="masthead-search" aria-label="Search the portal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg></button>
+<button class="icon-btn theme-toggle" type="button" aria-label="Switch theme">
+<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+</button>
+<button class="icon-btn nav-toggle" type="button" aria-expanded="false"
+        aria-controls="site-nav" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+</div>
+</div>
+<div class="masthead__search" id="masthead-search" data-open="false">
+<div class="wrap"><div class="search" data-search data-open="false" data-has-query="false">
+<div class="search__field">
+<svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg>
+<input class="search__input" type="search" id="portal-search-nav" role="combobox"
+       aria-expanded="false" aria-controls="portal-results-nav" aria-autocomplete="list"
+       autocomplete="off" spellcheck="false"
+       placeholder="Search courses, topics and resources" aria-label="Search courses, topics and resources">
+<button class="search__clear" type="button" aria-label="Clear search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+<kbd class="search__hint">/</kbd>
+</div>
+<div class="search__panel" id="portal-results-nav" role="listbox" aria-label="Search results"></div>
+</div>
+</div>
+</div>
+</header>
+<main id="main">
+
+<div class="wrap dm dsa">
+<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="../../index.html#courses">Courses</a></li><li><a href="../index.html">Data Structures &amp; Algorithms</a></li><li><a href="../index.html#unit-IV">Unit IV</a></li><li>Lecture 41</li></ol></nav>
+<header class="page-head"><p class="label label--accent">Unit IV &nbsp; / &nbsp; Trees &nbsp; / &nbsp; Lecture 41 of 60</p>
+<h1 class="page-head__title">B-tree deletion and page access</h1><p class="lead">Deleting a record from a minimally occupied page can leave too few keys. A top-down deletion prepares a child before entering it, so the eventual removal has enough room to preserve the minimum.</p></header>
+<div class="split"><aside class="split__aside"><p class="label">In this lecture</p><nav class="toc" aria-label="In this lecture"><a class="toc__link" href="#ideas">Concepts</a><a class="toc__link" href="#trace">Step through</a><a class="toc__link" href="#activity">Explore</a><a class="toc__link" href="#example">Worked example</a><a class="toc__link" href="#method">Implementation</a><a class="toc__link" href="#practice">Practice</a></nav></aside><article class="notes">
+<section id="ideas"><span class="label">Concepts</span><h2>Descend with a spare key</h2>
+<p>For minimum degree t, make the child hold at least t keys before descending. If the child has only t−1 keys, first look for an adjacent sibling with at least t. A leaf with a spare key can then lose one and still meet the lower bound.</p><h3>Borrow through the parent</h3><p>To borrow from the left, move the separating parent key into the front of the deficient child and lift the left sibling’s largest key into the parent. For internal pages, transfer the sibling’s rightmost child pointer too. Borrowing from the right uses the mirror operation. Moving a sibling key directly across the separator would break the ranges.</p>
+<h3>Merge when neither side can lend</h3><p>Combine two minimum siblings and their parent separator. The merged page has (t−1) + 1 + (t−1) = 2t−1 keys, exactly the maximum. Remove the extra pointer from the parent. If an internal root becomes empty, its sole child becomes the new root. An empty leaf root represents an empty tree.</p>
+<h3>Delete a key in an internal node</h3><p>If its left child has at least t keys, replace the target with its predecessor and recursively remove that predecessor. Otherwise use the successor when the right child has at least t keys. If both have t−1 keys, merge around the target and delete it in the merged page. Each level touches a bounded number of pages, so the path requires O(logₜ n) page operations.</p>
+</section>
+<section id="trace"><span class="label">Step by step</span><h2>Track the parent separator during a borrow followed by a merge.</h2>
+<div class="trace"><ol><li><div class="cells"><span class="cell">root 20</span><span class="cell">5 10</span><span class="cell hot">25</span></div><p>To delete 25, first strengthen the one-key right page.</p></li><li><div class="cells"><span class="cell hot">root 10</span><span class="cell hot">5</span><span class="cell hot">20 25</span></div><p>The old separator moves right. The largest key on the left moves up.</p></li><li><div class="cells"><span class="cell">root 10</span><span class="cell">5</span><span class="cell hot">20</span></div><p>Remove 25. Both non-root pages still contain one key.</p></li><li><div class="cells"><span class="cell">root 10</span><span class="cell hot">5</span><span class="cell hot">20</span></div><p>For the next deletion, neither child can lend a key.</p></li><li><div class="cells"><span class="cell hot">5 10 20</span></div><p>Merge the children with separator 10 and discard the empty parent.</p></li><li><div class="cells"><span class="cell hot">10 20</span></div><p>Delete 5 from the new leaf root. Searches now require just one page.</p></li></ol></div></section>
+<section id="activity"><span class="label">Interactive visualisation</span>
+<h2>Try a different input</h2><div class="lab sandbox" data-model="41" hidden></div>
+<noscript>Enable JavaScript to change inputs. You can still follow the steps and solve the questions on this page.</noscript></section>
+<section id="example"><span class="label">Worked example</span><h2>For t = 2 the root is [20]. Its leaves are [5, 10] and [25]. Delete 25, then 5. Show why the second deletion reduces the height.</h2><ol><li>The target leaf [25] has one key. Its left sibling has two, so borrow through the parent. Move 20 down into the right leaf and raise 10 to the root.</li><li>Remove 25 from [20, 25]. The root is now [10] with leaves [5] and [20]. Both children meet the minimum exactly.</li><li>Before descending for 5, neither leaf can lend. Merge [5], separator 10 and [20] to form [5, 10, 20]. The old root now has no keys.</li><li>Promote the merged page to root and remove 5. The final leaf root [10, 20] has height zero, one less than before.</li></ol></section>
+<section id="method"><span class="label">Implementation</span><h2>From the idea to code</h2><pre tabindex="0" aria-label="Code listing"><code>// First decision before entering a non-root child.
+// The caller uses 0 for a missing sibling and t &gt;= 2.
+#include &lt;stddef.h&gt;
+enum Step { GO, BORROW_LEFT, BORROW_RIGHT, MERGE };
+
+enum Step prepare(size_t t, size_t child_keys,
+                  size_t left_keys, size_t right_keys) {
+    if (child_keys &gt;= t) return GO;
+    if (left_keys &gt;= t) return BORROW_LEFT;
+    if (right_keys &gt;= t) return BORROW_RIGHT;
+    return MERGE;
+}</code></pre></section>
+<section id="practice"><span class="label">Practice</span><h2>Check your reasoning</h2>
+<div class="exercise"><span class="label">Warm-up</span><p>With t = 3, can a sibling with two keys lend one?</p>
+<details><summary>Show solution</summary><p>No. Its minimum occupancy is t−1 = 2. It needs at least three keys to lend one.</p></details></div><div class="exercise"><span class="label">Apply</span><p>For t = 2 a root [15] has leaves [8] and [18, 21]. Delete 8 by borrowing from the right.</p>
+<details><summary>Show solution</summary><p>Move 15 down to obtain [8, 15], raise 18 and leave [21] on the right. Then remove 8. The root is [18] with children [15] and [21].</p></details></div><div class="exercise"><span class="label">Challenge</span><p>A B-tree of height 3 has its root cached. Assuming one page per node and no other cache hits, how many disk reads does a search reaching a leaf require? Why can deletion require more?</p>
+<details><summary>Show solution</summary><p>The path visits four pages including the root, so three reads remain. A deletion may also inspect adjacent siblings to borrow or merge and later write modified pages. Height alone does not give the complete I/O count for an update.</p></details></div></section>
+<nav class="pager" aria-label="Adjacent lessons"><a href="L40_b-tree-insertion.html"><span>Lecture 40</span>Multiway search and B-tree insertion</a><a href="L42_heapsort.html"><span>Lecture 42</span>Binary heaps and heapsort</a></nav></article></div></div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div class="site-footer__grid">
+<div>
+<p class="site-footer__name">Mohsin Furkh Dar</p>
+<p class="site-footer__role">Assistant Professor<br>School of Computer Science, UPES</p>
+</div>
+<div>
+<p class="site-footer__col-head">Portal</p>
+<div class="site-footer__links">
+<a href="../../index.html#courses">Courses</a>
+<a href="../../research.html">Research</a>
+<a href="../../blog/index.html">Blog</a>
+<a href="../../about.html">About</a>
+<a href="../../quiz/index.html">Classroom quiz</a>
+<a href="../../exam/index.html">Class test</a>
+<a href="../../assignment/index.html">Assignments</a>
+</div>
+</div>
+<div>
+<p class="site-footer__col-head">Elsewhere</p>
+<div class="site-footer__links">
+<a href="mailto:mohsin.dar@ddn.upes.ac.in">Email</a>
+<a href="https://scholar.google.com/citations?user=DGm9l2wAAAAJ&hl=en" rel="noopener">Google Scholar</a>
+<a href="https://orcid.org/0000-0003-1756-9087" rel="noopener">ORCID</a>
+<a href="https://www.linkedin.com/in/mohsinfurkh/" rel="noopener">LinkedIn</a>
+<a href="https://github.com/mohsinfurkh" rel="noopener">GitHub</a>
+<a href="https://mohsinfurkh.github.io/" rel="noopener">Portfolio</a>
+</div>
+</div>
+</div>
+<div class="site-footer__base">
+<span>&copy; 2026 Mohsin Furkh Dar</span>
+<span>School of Computer Science &middot; UPES</span>
+</div>
+</div>
+</footer>
+<script src="../../assets/portal.js" defer></script>
+</body>
+</html>

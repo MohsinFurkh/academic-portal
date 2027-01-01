@@ -108,8 +108,8 @@ test("allowlist matches public files exactly, never the database viva or a priva
   vm.runInNewContext(readFileSync(new URL("offline-catalogue.js",root),"utf8"),{self});
   const data=self.PORTAL_OFFLINE;
   assert.ok(data.disabledPaths.includes("Database Systems/database_lab_viva.html"));
-  assert.equal(Object.keys(data.units).length,74);
-  assert.equal(Object.values(data.units).flatMap(unit=>unit.lessons).length,300);
+  assert.equal(Object.keys(data.units).length,79);
+  assert.equal(Object.values(data.units).flatMap(unit=>unit.lessons).length,367);
   for (const [path,hash] of Object.entries(data.hashes)) {
     assert.doesNotMatch(path,/^(quiz|exam|assignment|faculty|tools|Claude outputs)\/|firebase|\.sqlite|database_lab_viva|admin\.html/i);
     assert.equal(digest(readFileSync(new URL(path,root))),hash,path);

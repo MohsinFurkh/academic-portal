@@ -363,7 +363,7 @@
       control("lecture-label").textContent = option.dataset.label;
       control("lecture-title").textContent = option.textContent.split(" · ").slice(1).join(" · ");
       open.href = option.value;
-      open.firstElementChild.textContent = (resume ? "Resume " : previous ? "Open " : "Start ") + panel.dataset.noun;
+      open.firstElementChild.textContent = (resume ? "Resume " : previous ? "Open " : "Start ") + (item?.kind === "Lab" ? "lab" : panel.dataset.noun);
       control("study-practice").href = option.dataset.practice;
       control("study-recent").hidden = !resume;
       control("home-revision").href = destination(course, item?.unit, "revision");
@@ -395,7 +395,7 @@
   if (current) {
     const bar = document.querySelector("portal-lesson");
     if (bar) mountBar(bar);
-    else if (current.course.id === "math") mountLecture();
+    else if (document.querySelector(".dm .page-head")) mountLecture();
     // Discrete Mathematics retains the Phase 2 writer and Forget control.
     if (current.course.id !== "math") window.addEventListener("pageshow", () =>
       write(lastKey(current.course), current.path));

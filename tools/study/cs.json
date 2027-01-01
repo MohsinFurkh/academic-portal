@@ -1737,67 +1737,391 @@
     }
   },
   "Data Structures and Algorithms": {
-    "Unit 01": {
-      "title": "Arrays, stacks, queues and algorithm design",
-      "prerequisite": "Trace a loop, use zero-based indexing and compare input sizes.",
-      "outcome": "Choose a data structure by its removal order and explain the work required by common array operations.",
+    "Unit I": {
+      "title": "Storage, analysis and C records",
+      "prerequisite": "Read C declarations, check array bounds and trace a loop.",
+      "outcome": "Choose a representation, calculate an address and distinguish a single operation's cost from the cost across a sequence.",
       "essentials": [
-        "Contiguous fixed-size elements permit constant-time indexing. Inserting at the front of a packed array may require moving all n existing elements.",
-        "A stack removes the most recent entry, a queue removes the earliest and a priority queue selects by priority.",
-        "Divide and conquer splits and combines subproblems. Dynamic programming reuses stored solutions to overlapping subproblems."
+        "For a row-major array with w columns, position [r][c] lies r × w + c elements from the base. Check each coordinate separately before indexing.",
+        "Each allocation needs an owner and a release plan. A C structure combines fields, while a tagged union stores one alternative at a time. A callback member must match the function signature.",
+        "A loop needs an invariant and a recursive routine needs a decreasing measure. State the input size, count the work and account for temporary storage, including pending calls."
       ],
-      "mistake": "Binary search requires an ordered search space. On an unsorted array, comparing the middle value cannot justify discarding half the candidates.",
+      "mistake": "An amortized constant-time append can still trigger a linear copy. Reserve capacity in advance if even one long pause is unacceptable.",
       "worked": [
-        "Tasks arrive as A with priority 2, B with priority 1 and C with priority 3. After all arrive, give the full removal orders for a stack, a queue and a minimum-priority queue.",
-        "The stack pops the last arrival first, giving C, B, A. The queue removes arrivals in order, giving A, B, C. The minimum-priority queue removes priorities 1, 2 and 3, giving B, A, C."
+        "A sensor records 12 channels in each of eight rows. Each measurement occupies four bytes. At which byte offset does row 5, channel 8 start, using zero-based coordinates?",
+        "Five complete rows occupy 60 entries. Channel 8 is another eight entries along, so the element offset is 68. Multiply by four to get 272 bytes. Both coordinates lie within their bounds."
       ],
       "practice": [
         [
-          "A packed array has five entries and one free slot. How many entries move for an insertion at index 1?",
-          "Move entries at indices 1 through 4 one position to the right. Four entries move."
+          "An array contains 13 entries and has capacity 16. Insert at index 4. How many old entries shift?",
+          "The entries at indices 4 through 12 all move right. This is nine shifts. The new length is 14."
         ],
         [
-          "A stack receives push(2), push(5), pop(), push(7). What remains from bottom to top?",
-          "The pop removes 5. After the last push the stack contains 2, 7."
+          "An empty array starts with capacity 2. It doubles on overflow. How many elements have been copied by the end of append 11, assuming each growth moves the block?",
+          "Growth happens before appends 3, 5 and 9. The copies total 2 + 4 + 8 = 14 elements. The 11 new values are separate writes."
         ],
         [
-          "A recursive recurrence repeatedly computes the same smaller states. How can you avoid this work and what is the trade-off?",
-          "Store each result by its state and reuse it on a repeated call. Memoisation reduces repeated computation at the cost of memory for the stored states."
+          "A block has one owner and a pointer to its fourth element. What should happen to that pointer after a successful realloc?",
+          "Retain index 3 before the call. After success, discard the old pointer and derive a fresh pointer from the returned base if the new array still has at least four elements."
         ]
       ],
       "quiz": [
         [
-          "Which structure fits an undo history?",
+          "Which operation normally takes constant time on a packed array with spare capacity?",
           [
-            "FIFO queue",
-            "Stack",
-            "Sorted array of titles"
+            "Erase the first value",
+            "Read a valid index",
+            "Insert at the front"
           ],
           1,
-          "Undo removes the most recent tracked action first."
+          "Indexing computes one address. Both front updates can move a whole suffix."
         ],
         [
-          "Which listed bound is tightest for accessing a valid index in a fixed-size array of equal-width elements?",
+          "What property lets a tracing collector reclaim an isolated cycle?",
           [
-            "O(1)",
-            "O(log n)",
-            "O(n)"
+            "It has no path from a live root",
+            "It has no internal edges",
+            "It is stored contiguously"
           ],
           0,
-          "The address follows directly from the base, index and element width."
+          "Root reachability determines liveness in tracing collection. Internal references alone cannot make a cycle reachable."
         ],
         [
-          "Which technique naturally describes merge sort?",
+          "What information should accompany a union that stores either a price or an error code?",
           [
-            "Random sampling",
-            "First-in, first-out scheduling",
-            "Divide and conquer"
+            "An array index",
+            "A second copy of the price",
+            "A tag naming the active alternative"
           ],
           2,
-          "Merge sort splits the input, sorts each part and merges the sorted parts."
+          "The access routine checks the tag before choosing which member to read."
         ]
       ],
       "review": []
+    },
+    "Unit II": {
+      "title": "Linked lists and their applications",
+      "prerequisite": "Follow a C pointer, check for NULL and explain who owns an allocation.",
+      "outcome": "Repair a chain after an update and select an appropriate list variant for a particular workload.",
+      "essentials": [
+        "Save any link you will still need before replacing it. Detach a deleted node before freeing it. Check the head, tail and empty state after each update.",
+        "A doubly linked list stores reciprocal links. A circular list returns to its start. A sentinel is a permanent boundary and does not count as a data node.",
+        "Generalized lists distinguish children from siblings. Skip lists accelerate ordered search with sparse upper levels. Sorted polynomial lists can be merged by exponent in linear time."
+      ],
+      "mistake": "Knowing a key is different from knowing the address of its incoming link. Finding that link can require a full scan before a constant-time splice.",
+      "worked": [
+        "Reverse the first two nodes in M → N → P → Q while leaving P and Q in place.",
+        "Save N and P before editing. Link M to P, then N to M and set head to N. The result is N → M → P → Q. The original tail Q still ends the chain."
+      ],
+      "practice": [
+        [
+          "In a circular list with header H, H.next = A and A.next = H. Delete A. What should H.next become?",
+          "Set H.next to H and then free A. The sentinel remains and the data count is zero."
+        ],
+        [
+          "Count the immediate elements and atoms in (m, (), (n, o, (p)), q).",
+          "There are four outer elements. The five atoms are m, n, o, p and q. The empty list contributes no atom."
+        ],
+        [
+          "Add 6x⁷ − 4x⁴ + 2 to 4x⁴ + 3x − 5 as descending term lists.",
+          "Keep 6x⁷, discard the cancelling fourth-degree terms, emit 3x and combine the constants to obtain −3. The output has three nodes."
+        ]
+      ],
+      "quiz": [
+        [
+          "What permits backward movement from an arbitrary node in constant time?",
+          [
+            "A predecessor link",
+            "A length counter",
+            "A sorted key"
+          ],
+          0,
+          "The predecessor's address is immediately available in a doubly linked node."
+        ],
+        [
+          "A skip-list search is about to overshoot its target above level 0. What should it do?",
+          [
+            "Restart from the head",
+            "Descend at the current node",
+            "Remove the next tower"
+          ],
+          1,
+          "Dropping a level exposes more keys without losing the current predecessor."
+        ],
+        [
+          "Which test safely recognises a return to the start of a ring containing duplicate values?",
+          [
+            "Compare key values",
+            "Check for NULL",
+            "Compare the node addresses"
+          ],
+          2,
+          "The starting node is identified by its address. Equal payloads can occur in different nodes."
+        ]
+      ],
+      "review": [
+        "Unit I"
+      ]
+    },
+    "Unit III": {
+      "title": "Stacks, queues and scheduling",
+      "prerequisite": "Trace a sequence of updates, use remainders for wraparound and follow linked nodes.",
+      "outcome": "Select a removal policy, evaluate an expression and distinguish a circular queue's logical order from its physical layout.",
+      "essentials": [
+        "A stack removes the most recent item. During postfix evaluation the first popped value is the right operand. Check that two operands exist and exactly one result remains.",
+        "A FIFO queue removes the oldest item. With a capacity C and a count, enqueue at (front + count) mod C when count < C. A deque allows updates at both ends subject to its variant.",
+        "Priority queues select by priority and require a tie rule. A FIFO frontier visits unweighted graph layers in order. A stack or recursive calls explore a branch deeply before returning."
+      ],
+      "mistake": "Equal front and rear indices alone may mean either full or empty. Use a count, a flag or a deliberately unused slot and keep the chosen convention consistent.",
+      "worked": [
+        "Evaluate the postfix expression 18 3 / 4 2 * −.",
+        "Push 18 and 3. Division pops 3 as the divisor and 18 as the dividend, leaving 6. Push 4 and 2 and multiply to get 8. Subtract the right operand 8 from 6. The sole remaining value is −2."
+      ],
+      "practice": [
+        [
+          "Convert (A + B) × (C − D) to postfix and prefix.",
+          "Postfix is A B + C D − ×. Prefix is × + A B − C D. The outer multiplication joins the two completed subexpressions."
+        ],
+        [
+          "A count-based queue has capacity 7, front 5 and count 3. Dequeue once, then enqueue X. Where is X?",
+          "The dequeue leaves front 6 and count 2. The insertion index is (6 + 2) mod 7 = 1. After insertion, the three occupied indices in order are 6, 0 and 1."
+        ],
+        [
+          "Jobs A, B and C arrive together in that order with run times 1, 3 and 2. Find completion times for round robin with quantum 2 and no overhead.",
+          "A finishes at time 1. B runs to time 3 with one unit left. C finishes at 5. B uses its last unit and finishes at 6."
+        ]
+      ],
+      "quiz": [
+        [
+          "Which structure directly supports matching nested brackets?",
+          [
+            "FIFO queue",
+            "Priority queue",
+            "Stack"
+          ],
+          2,
+          "A closing bracket must match the most recently opened unmatched bracket."
+        ],
+        [
+          "Which operation is allowed by an input-restricted deque?",
+          [
+            "Delete from either end",
+            "Insert at either end",
+            "Insert at a middle position"
+          ],
+          0,
+          "Input is limited to one end. Deletion remains available at both ends."
+        ],
+        [
+          "A linked queue loses its final element. Which update prevents a dangling rear pointer?",
+          [
+            "Increment the count",
+            "Set both endpoints to NULL",
+            "Point the rear at the released node"
+          ],
+          1,
+          "The two endpoint pointers both described the removed singleton."
+        ]
+      ],
+      "review": [
+        "Unit I",
+        "Unit II"
+      ]
+    },
+    "Unit IV": {
+      "title": "Tree traversals, balanced search and heaps",
+      "prerequisite": "Use recursion, stacks and queues to track the next item to visit.",
+      "outcome": "Trace tree traversals, restore ordered search after updates and distinguish search-tree order from heap order.",
+      "essentials": [
+        "Preorder visits the root first, inorder visits it between subtrees and postorder visits it last. A queue gives level order. Thread tags distinguish traversal links from child pointers.",
+        "A BST partitions keys around each node. AVL rotations preserve inorder order while restoring balance. Red-black trees constrain colours and black heights. B-trees keep keys sorted within multiway nodes and all leaves at one depth.",
+        "A binary heap has complete shape and parent-child priority order. Sift down after moving the last item to the root. Building a heap bottom-up takes linear time, followed by O(n log n) time for repeated extraction."
+      ],
+      "mistake": "A max-heap guarantees the root is largest. It gives no global ordering between the left and right subtrees, so ordinary BST lookup cannot discard a subtree by comparing against the root.",
+      "worked": [
+        "Insert 40, 10, 25 into an empty AVL tree. Which repair is needed?",
+        "25 becomes the right child of 10 in the left subtree of 40. Rotate left at 10 and then right at 40. Root 25 now has children 10 and 40. Inorder remains 10, 25, 40."
+      ],
+      "practice": [
+        [
+          "A tree has root J, left child D and right child T. D has a right child F. Give inorder and level order.",
+          "Inorder is D, F, J, T. Level order is J, D, T, F."
+        ],
+        [
+          "Remove the maximum from [50, 30, 45, 10, 12, 20], a zero-based max-heap. Give the resulting heap.",
+          "Move 20 to the root and shorten the array. Swap 20 with 45, which is larger than 30. Index 2 has no child in a five-element heap. The result is [45, 30, 20, 10, 12]."
+        ],
+        [
+          "A minimum-degree-2 B-tree has root [30], left leaf [10] and right leaf [40, 50]. Before deleting 10 by top-down deletion, how can the left leaf gain a key?",
+          "Move 30 into the left leaf and promote 40 from the right sibling to the root. Delete 10. The root is now [40] and the leaves are [30] and [50]."
+        ]
+      ],
+      "quiz": [
+        [
+          "Which traversal lists distinct BST keys in increasing order?",
+          [
+            "Preorder",
+            "Inorder",
+            "Postorder"
+          ],
+          1,
+          "Every left key precedes the root and every right key follows it in inorder."
+        ],
+        [
+          "What must hold for the children of a red node in a valid red-black tree?",
+          [
+            "Both are black, counting NIL leaves",
+            "Both are red",
+            "Both store smaller keys"
+          ],
+          0,
+          "Two red nodes cannot be adjacent along a parent-child edge."
+        ],
+        [
+          "Which property is required of all B-tree leaves?",
+          [
+            "Exactly one key",
+            "The same number of keys",
+            "The same depth"
+          ],
+          2,
+          "Splits and merges preserve a common leaf level while individual key counts may differ."
+        ]
+      ],
+      "review": [
+        "Unit II",
+        "Unit III"
+      ]
+    },
+    "Unit V": {
+      "title": "Hash tables, graph traversal and weighted paths",
+      "prerequisite": "Work with linked chains, queues, stacks and minimum-priority operations.",
+      "outcome": "Resolve collisions and choose a graph algorithm that matches the objective and edge weights.",
+      "essentials": [
+        "Hashing maps a key to a bucket. Chaining stores multiple entries per bucket. Open addressing probes other slots and must preserve probe paths across deletions. Rehash when growth requires a new mapping.",
+        "Adjacency lists take O(V + E) space. A matrix takes Θ(V²) space and tests one edge in constant time. BFS finds fewest-edge paths. DFS restarted at unvisited vertices can label an undirected graph's components.",
+        "Kruskal and Prim minimise the total weight of an undirected spanning tree in a connected graph. Dijkstra minimises distances from a source when all edge weights are nonnegative."
+      ],
+      "mistake": "A minimum spanning tree minimises a network's total edge cost. The route between two vertices in that tree can cost more than a shortcut in the original graph.",
+      "worked": [
+        "An undirected triangle has AB = 4, BC = 4 and AC = 6. Compare a minimum spanning tree with a shortest route from A to C.",
+        "The two weight-4 edges connect every vertex for a total of 8. In that tree the A-to-C route costs 8. The original graph also has the direct edge AC of cost 6, which is the shortest route."
+      ],
+      "practice": [
+        [
+          "Insert 13, 20 and 27 into an empty seven-slot table using key mod 7 and linear probing. Which slots are occupied?",
+          "13 occupies slot 6. Key 20 wraps to 0. Key 27 passes both occupied positions and uses 1. The load factor is 3/7."
+        ],
+        [
+          "An undirected graph has edges PQ, PR, QS and RT plus isolated U. Give BFS layers from P and the total component count.",
+          "The layers are {P}, {Q, R}, {S, T}. Vertex U cannot be reached from P and forms a second component."
+        ],
+        [
+          "Directed edges are S→A of cost 7, S→B of cost 2, B→A of cost 1 and A→T of cost 3. Find the shortest distance to T.",
+          "B is reached at 2. Its edge reduces A from 7 to 3. Then A gives T a distance of 6 along S → B → A → T."
+        ]
+      ],
+      "quiz": [
+        [
+          "Which open-address deletion marker allows a search to keep probing?",
+          [
+            "An unused slot",
+            "A tombstone",
+            "A second table index"
+          ],
+          1,
+          "A tombstone records a deletion without breaking the search for a displaced key."
+        ],
+        [
+          "Which algorithm grows a spanning tree by repeatedly choosing a lightest edge across its current cut?",
+          [
+            "Prim",
+            "Breadth-first search",
+            "Binary search"
+          ],
+          0,
+          "Prim expands a connected tree by selecting a cheapest edge to an outside vertex."
+        ],
+        [
+          "Which standard shortest-path method is appropriate when every edge costs one?",
+          [
+            "Inorder traversal",
+            "Depth-first search alone",
+            "Breadth-first search"
+          ],
+          2,
+          "BFS visits vertices by the fewest edges, which equals minimum total cost for unit weights."
+        ]
+      ],
+      "review": [
+        "Unit III",
+        "Unit IV"
+      ]
+    },
+    "Unit VI": {
+      "title": "Sorting and searching",
+      "prerequisite": "Read array indices, reason about recursion and compare growth rates.",
+      "outcome": "Trace comparison sorts, justify binary search and evaluate stability, auxiliary space and worst-case cost.",
+      "essentials": [
+        "A stable sort preserves the input order of equal keys. In-place describes storage. Internal sorts work in memory, while external sorting organises runs and merges to minimise slow storage transfers.",
+        "Bubble sort exchanges neighbouring inversions. Selection sort chooses a minimum for each position. Insertion sort grows a sorted prefix. Merge sort recursively sorts halves and merges them. Quicksort partitions around a pivot and recurses on smaller ranges.",
+        "Binary search needs a sorted range and a strictly shrinking candidate interval. For n distinct keys a comparison sorting tree must distinguish n! permutations, giving a worst-case Ω(n log n) comparison lower bound."
+      ],
+      "mistake": "Choosing the right-hand record first on a tie in merge sort can reverse equal records that were originally separated across the two halves. Take from the left on equality for a stable merge.",
+      "worked": [
+        "Sort (4,A), (2,B), (4,C), (1,D) stably by numeric key. Why might ordinary selection sort give another result?",
+        "Stable order is (1,D), (2,B), (4,A), (4,C). Selection sort can swap the minimum (1,D) with (4,A) in the first pass. That puts (4,C) before (4,A), reversing their original order."
+      ],
+      "practice": [
+        [
+          "Give the state after two ascending insertion-sort passes on [8, 5, 6, 1].",
+          "Insert 5 before 8 to obtain [5, 8, 6, 1]. Then insert 6 between 5 and 8 to obtain [5, 6, 8, 1]."
+        ],
+        [
+          "Search [1, 6, 9, 14, 18, 25, 31] for 16 using a half-open interval [lo, hi) and floor midpoint. Which keys are probed?",
+          "Probe 14, then 25, then 18. The intervals become [4, 7), [4, 5) and [4, 4). The key is absent and insertion index 4 preserves order."
+        ],
+        [
+          "A file is too large for RAM. How can sorted runs be combined while limiting memory use?",
+          "Sort chunks that fit in RAM and write them as runs. Maintain the smallest unread record of each active run in a min-heap. Refill input buffers and flush output in blocks. Merge in multiple passes if all runs cannot be opened at once."
+        ]
+      ],
+      "quiz": [
+        [
+          "What is the usual worst-case time of quicksort with consistently extreme pivots?",
+          [
+            "Θ(n²)",
+            "Θ(log n)",
+            "Θ(n)"
+          ],
+          0,
+          "Partitions of sizes zero and n − 1 leave a nearly full scan at each recursive level."
+        ],
+        [
+          "Which standard array sort merges recursively sorted halves using a linear auxiliary buffer?",
+          [
+            "Selection sort",
+            "Merge sort",
+            "Bubble sort"
+          ],
+          1,
+          "The merge compares two sorted streams and writes their combined order to temporary storage."
+        ],
+        [
+          "How many leaves must a comparison decision tree have for four distinct keys?",
+          [
+            "4",
+            "16",
+            "At least 24"
+          ],
+          2,
+          "There are 4! = 24 possible relative orders. Each must be distinguishable."
+        ]
+      ],
+      "review": [
+        "Unit I",
+        "Unit IV"
+      ]
     }
   }
 }

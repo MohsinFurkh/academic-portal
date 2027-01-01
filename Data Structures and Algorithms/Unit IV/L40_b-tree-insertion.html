@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en" data-base="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L40 · Multiway search and B-tree insertion · Mohsin Furkh Dar</title>
+<meta name="description" content="A disk index may read a whole page to inspect one key. Keeping many sorted separators in a page lets a single read choose among many child pages and reduces the number of levels visited.">
+<meta name="author" content="Mohsin Furkh Dar">
+<link rel="canonical" href="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20IV/L40_b-tree-insertion.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Mohsin Furkh Dar — Academic Portal">
+<meta property="og:title" content="L40 · Multiway search and B-tree insertion">
+<meta property="og:description" content="A disk index may read a whole page to inspect one key. Keeping many sorted separators in a page lets a single read choose among many child pages and reduces the number of levels visited.">
+<meta property="og:url" content="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20IV/L40_b-tree-insertion.html">
+<meta property="og:image" content="https://mohsinfurkh.github.io/academic-portal/images/profile_pic.jpg">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131211" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../images/icon.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<link rel="stylesheet" href="../../assets/portal.css">
+<script>(function(){try{var t=localStorage.getItem("portal-theme");if(!t)t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../Discrete%20Mathematics/assets/course.css">
+<link rel="stylesheet" href="../../assets/dsa.css">
+<script defer src="../../assets/dsa.js"></script>
+<!-- portal:study -->
+<link rel="stylesheet" href="../../assets/learning.css">
+<script defer src="../../assets/learning-index.js"></script>
+<script defer src="../../assets/learning.js"></script>
+<!-- /portal:study -->
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="masthead">
+<div class="wrap masthead__inner">
+<a class="brand" href="../../index.html">
+<span class="brand__name">Mohsin Furkh Dar</span>
+<span class="brand__role">Assistant Professor &middot; UPES</span>
+</a>
+<nav id="site-nav" class="nav" data-open="false" aria-label="Main">
+<ul style="display:contents"><li><a class="nav__link" href="../../index.html#courses" aria-current="page">Courses</a></li><li><a class="nav__link" href="../../index.html#assessments">Assessments</a></li><li><a class="nav__link" href="../../research.html">Research</a></li><li><a class="nav__link" href="../../blog/index.html">Blog</a></li><li><a class="nav__link" href="../../about.html">About</a></li></ul>
+</nav>
+
+<div class="masthead__tools">
+<button class="icon-btn search-toggle" type="button" aria-expanded="false"
+        aria-controls="masthead-search" aria-label="Search the portal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg></button>
+<button class="icon-btn theme-toggle" type="button" aria-label="Switch theme">
+<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+</button>
+<button class="icon-btn nav-toggle" type="button" aria-expanded="false"
+        aria-controls="site-nav" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+</div>
+</div>
+<div class="masthead__search" id="masthead-search" data-open="false">
+<div class="wrap"><div class="search" data-search data-open="false" data-has-query="false">
+<div class="search__field">
+<svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg>
+<input class="search__input" type="search" id="portal-search-nav" role="combobox"
+       aria-expanded="false" aria-controls="portal-results-nav" aria-autocomplete="list"
+       autocomplete="off" spellcheck="false"
+       placeholder="Search courses, topics and resources" aria-label="Search courses, topics and resources">
+<button class="search__clear" type="button" aria-label="Clear search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+<kbd class="search__hint">/</kbd>
+</div>
+<div class="search__panel" id="portal-results-nav" role="listbox" aria-label="Search results"></div>
+</div>
+</div>
+</div>
+</header>
+<main id="main">
+
+<div class="wrap dm dsa">
+<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="../../index.html#courses">Courses</a></li><li><a href="../index.html">Data Structures &amp; Algorithms</a></li><li><a href="../index.html#unit-IV">Unit IV</a></li><li>Lecture 40</li></ol></nav>
+<header class="page-head"><p class="label label--accent">Unit IV &nbsp; / &nbsp; Trees &nbsp; / &nbsp; Lecture 40 of 60</p>
+<h1 class="page-head__title">Multiway search and B-tree insertion</h1><p class="lead">A disk index may read a whole page to inspect one key. Keeping many sorted separators in a page lets a single read choose among many child pages and reduces the number of levels visited.</p></header>
+<div class="split"><aside class="split__aside"><p class="label">In this lecture</p><nav class="toc" aria-label="In this lecture"><a class="toc__link" href="#ideas">Concepts</a><a class="toc__link" href="#trace">Step through</a><a class="toc__link" href="#activity">Explore</a><a class="toc__link" href="#example">Worked example</a><a class="toc__link" href="#method">Implementation</a><a class="toc__link" href="#practice">Practice</a></nav></aside><article class="notes">
+<section id="ideas"><span class="label">Concepts</span><h2>One node, several intervals</h2>
+<p>An internal multiway search node with k sorted keys has k + 1 child ranges. For keys 20 and 50, the ranges are below 20, strictly between 20 and 50, and above 50. Check equality in the node before descending. Here keys are distinct and records can reside in internal nodes.</p><h3>Minimum degree convention</h3><p>For a B-tree of minimum degree t ≥ 2, each non-root node holds t−1 to 2t−1 keys. An internal non-root therefore has t to 2t children. A nonempty root may have just one key, and an internal root has at least two children. All leaves are at the same depth.</p>
+<h3>Split before descending</h3><p>When the chosen child contains 2t−1 keys, move its median to the nonfull parent. Leave t−1 keys in each half and, for an internal child, t child pointers in each half. Compare the target with the promoted key to choose the next half. Splitting a full root creates a new root and increases every leaf depth by one.</p>
+<h3>The cost is measured in pages</h3><p>Within a node use a short scan or binary search to find the first key at least as large as the target. The C example returns that slot, possibly n. Insert into a nonfull leaf by shifting larger keys right. Search and insertion use O(logₜ n) page visits for n large, with O(t) local moves per split. An AVL tree usually makes more levels with smaller nodes.</p>
+</section>
+<section id="trace"><span class="label">Step by step</span><h2>Each cell is a page. The root comes first, then its children from left to right.</h2>
+<div class="trace"><ol><li><div class="cells"><span class="cell hot">5 10 20</span></div><p>With t = 2 the original root is full.</p></li><li><div class="cells"><span class="cell hot">10</span><span class="cell">5</span><span class="cell">20</span></div><p>Promote the middle key 10 into a new root.</p></li><li><div class="cells"><span class="cell">10</span><span class="cell hot">5 6</span><span class="cell">20</span></div><p>The incoming 6 belongs in the left leaf.</p></li><li><div class="cells"><span class="cell">10</span><span class="cell hot">5 6 7</span><span class="cell hot">12 20 30</span></div><p>After adding 12, 30 and 7 both children are full. The root still has room.</p></li><li><div class="cells"><span class="cell hot">10 20</span><span class="cell">5 6 7</span><span class="cell hot">12</span><span class="cell hot">30</span></div><p>Before inserting 17, split the right page and promote 20.</p></li><li><div class="cells"><span class="cell">10 20</span><span class="cell">5 6 7</span><span class="cell hot">12 17</span><span class="cell">30</span></div><p>Descend into the middle interval. The leaf has room for 17.</p></li></ol></div></section>
+<section id="activity"><span class="label">Interactive visualisation</span>
+<h2>Try a different input</h2><div class="lab sandbox" data-model="40" hidden></div>
+<noscript>Enable JavaScript to change inputs. You can still follow the steps and solve the questions on this page.</noscript></section>
+<section id="example"><span class="label">Worked example</span><h2>Insert 10, 20, 5, 6, 12, 30, 7 and 17 into a B-tree with minimum degree 2. Use top-down splitting.</h2><ol><li>Each node holds at most three keys. The first three insertions make the full leaf [5, 10, 20]. Split the root before inserting 6. Promote 10 and insert 6 into the left child [5, 6].</li><li>Keys 12 and 30 enter the right leaf, making [12, 20, 30]. Insert 7 into the left leaf to obtain [5, 6, 7].</li><li>For 17 the chosen right leaf is full. Promote its median 20 into the root, leaving [12] and [30]. Since 10 &lt; 17 &lt; 20, insert into [12].</li><li>The final root is [10, 20]. The three leaves are [5, 6, 7], [12, 17] and [30]. They occupy the same depth and obey their inherited ranges.</li></ol></section>
+<section id="method"><span class="label">Implementation</span><h2>From the idea to code</h2><pre tabindex="0" aria-label="Code listing"><code>#include &lt;stddef.h&gt;
+
+// k contains n sorted keys. Return a key slot or child index.
+size_t lower_slot(const int k[], size_t n, int x) {
+    size_t lo = 0, hi = n;
+    while (lo &lt; hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (k[mid] &lt; x) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+// Read k[i] only after checking i &lt; n.</code></pre></section>
+<section id="practice"><span class="label">Practice</span><h2>Check your reasoning</h2>
+<div class="exercise"><span class="label">Warm-up</span><p>A non-root internal node has minimum degree 4. What are its permitted key and child counts?</p>
+<details><summary>Show solution</summary><p>It holds 3 to 7 keys. The number of children is one more than the number of keys, hence 4 to 8.</p></details></div><div class="exercise"><span class="label">Apply</span><p>For node [8, 12, 29], where do searches for 12, 17 and 40 go?</p>
+<details><summary>Show solution</summary><p>The first succeeds at key slot 1. For 17 the first greater key is 29 at slot 2, so descend into child 2. For 40 descend into child 3 after the final key.</p></details></div><div class="exercise"><span class="label">Challenge</span><p>Split the full internal node [3, 6, 9, 12, 15] for t = 3. How are its six child pointers redistributed?</p>
+<details><summary>Show solution</summary><p>Promote 9. The left page keeps 3 and 6 with the first three children. The right page keeps 12 and 15 with the last three. Both pages meet the two-key minimum and preserve the intervals on their respective sides of 9.</p></details></div></section>
+<nav class="pager" aria-label="Adjacent lessons"><a href="L39_red-black.html"><span>Lecture 39</span>Red-black trees</a><a href="L41_b-tree-deletion.html"><span>Lecture 41</span>B-tree deletion and page access</a></nav></article></div></div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div class="site-footer__grid">
+<div>
+<p class="site-footer__name">Mohsin Furkh Dar</p>
+<p class="site-footer__role">Assistant Professor<br>School of Computer Science, UPES</p>
+</div>
+<div>
+<p class="site-footer__col-head">Portal</p>
+<div class="site-footer__links">
+<a href="../../index.html#courses">Courses</a>
+<a href="../../research.html">Research</a>
+<a href="../../blog/index.html">Blog</a>
+<a href="../../about.html">About</a>
+<a href="../../quiz/index.html">Classroom quiz</a>
+<a href="../../exam/index.html">Class test</a>
+<a href="../../assignment/index.html">Assignments</a>
+</div>
+</div>
+<div>
+<p class="site-footer__col-head">Elsewhere</p>
+<div class="site-footer__links">
+<a href="mailto:mohsin.dar@ddn.upes.ac.in">Email</a>
+<a href="https://scholar.google.com/citations?user=DGm9l2wAAAAJ&hl=en" rel="noopener">Google Scholar</a>
+<a href="https://orcid.org/0000-0003-1756-9087" rel="noopener">ORCID</a>
+<a href="https://www.linkedin.com/in/mohsinfurkh/" rel="noopener">LinkedIn</a>
+<a href="https://github.com/mohsinfurkh" rel="noopener">GitHub</a>
+<a href="https://mohsinfurkh.github.io/" rel="noopener">Portfolio</a>
+</div>
+</div>
+</div>
+<div class="site-footer__base">
+<span>&copy; 2026 Mohsin Furkh Dar</span>
+<span>School of Computer Science &middot; UPES</span>
+</div>
+</div>
+</footer>
+<script src="../../assets/portal.js" defer></script>
+</body>
+</html>

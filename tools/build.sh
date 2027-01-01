@@ -14,15 +14,14 @@
 # output, and would discard any edit made since. They refuse to run for that
 # reason. They are kept for reference, not for routine use.
 #
-# gen_home.py is the exception: the home page is still generated from
-# tools/catalogue.py, so edit the catalogue and run:
-#
-#     python3 tools/gen_home.py
+# The DSA course and home page are maintained generators. Edit tools/dsa/
+# and tools/catalogue.py, then run ./tools/build.sh --home.
 #
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ "${1:-}" = "--check" ]; then
+    python3 tools/gen_dsa.py --check
     python3 tools/gen_home.py --check
     python3 tools/build-search-index.py --check
     python3 tools/lesson_navigation.py --check
@@ -42,6 +41,7 @@ fi
 
 if [ "${1:-}" = "--home" ]; then
     echo "regenerating the home page from tools/catalogue.py..."
+    python3 tools/gen_dsa.py
     python3 tools/gen_home.py
 fi
 

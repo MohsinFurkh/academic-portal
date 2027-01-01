@@ -26,7 +26,7 @@ CORE = {
     "assets/python-mobile.js", "assets/course-page.css", "assets/offline.js",
     "assets/assessment-lock.js", "assets/companion.js", "assets/companion-core.js",
     "assets/companion.css", "css/style.css", "js/script.js",
-    "Discrete Mathematics/assets/course.css", "Discrete Mathematics/assets/course.js",
+    "assets/dsa.css", "assets/dsa.js", "Discrete Mathematics/assets/course.css", "Discrete Mathematics/assets/course.js",
     "Research Methodology/assets/notes.css", "Research Methodology/assets/notes.js",
     "Modeling and Simulation/assets/notes.css", "Modeling and Simulation/assets/notes.js",
     "DevOps Automation/assets/deck.css", "DevOps Automation/assets/deck.js",

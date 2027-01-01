@@ -202,27 +202,30 @@ async function activeCourses(context) {
   await visible(page, '.study__course[data-course="math"] #lecture-picker');
   await visible(page, '.study__course[data-course="dsa"] #dsa-lecture-picker');
   const picker = "#dsa-lecture-picker";
-  const paths = ["Arrays", "StacksQueues", "AlgorithmDesign"].map(name =>
-    "Data Structures and Algorithms/" + name + ".html");
   const options = await page.$$eval(picker + " option", nodes => nodes.map(n => n.value));
-  assert.deepEqual(options.map(decodeURIComponent), paths, "Offer only published DSA topics");
-  const unit = base + "learning.html?course=dsa&unit=1";
-  const practice = unit + "&view=revision#practice";
+  const paths = options.map(decodeURIComponent);
+  assert.equal(paths.length, 70);
+  assert.equal(new Set(paths).size, 70);
+  assert.equal(paths[0], "Data Structures and Algorithms/Unit I/L01_choice.html");
+  assert.equal(paths[59], "Data Structures and Algorithms/Unit VI/L60_comparison-bound.html");
+  assert.equal(paths[69], "Data Structures and Algorithms/Unit VI/Lab10.html");
+  assert.ok(!paths.some(p=>/\/(Arrays|StacksQueues|AlgorithmDesign)\.html$/.test(p)));
   assert.equal(new URL(await href(page, "#dsa-my-learning")).searchParams.get("course"), "dsa");
-  for (const [i, option] of options.entries()) {
-    await page.select(picker, option);
+  const unit = base + "learning.html?course=dsa&unit=";
+  for (const [i,u,lesson] of [[0,1,1],[12,2,1],[22,3,1],[32,4,1],[42,5,1],[52,6,1],[60,1,13],[69,6,10]]) {
+    await page.select(picker, options[i]);
     assert.equal(await href(page, "#dsa-study-open"), base + paths[i]);
-    assert.equal(await href(page, "#dsa-study-practice"), practice);
-    assert.equal(await href(page, "#dsa-home-revision"), unit + "&view=revision");
-    assert.equal(await href(page, "#dsa-home-companion"), unit + "&view=companion&lesson=" + (i + 1));
+    assert.equal(await href(page, "#dsa-study-practice"), base + paths[i] + "#practice");
+    assert.equal(await href(page, "#dsa-home-revision"), unit + u + "&view=revision");
+    assert.equal(await href(page, "#dsa-home-companion"), unit + u + "&view=companion&lesson=" + lesson);
     assert.equal(await href(page, "#study-open"), base + first);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <=
       document.documentElement.clientWidth + 1), paths[i] + " overflows on mobile");
   }
   assert.equal(await local(page, "portal-last-dsa"), null, "Selecting a topic is not a visit");
   await Promise.all([page.waitForNavigation(), press(page, "#dsa-study-practice")]);
-  assert.equal(page.url(), practice);
-  await visible(page, "#practice .learn-exercise details");
+  assert.equal(decodeURIComponent(page.url()), base + paths[69] + "#practice");
+  await visible(page, "#practice .exercise details");
 
   // A returning student can have a saved position in both courses.
   await page.evaluate((mathPath, dsaPath) => {
@@ -234,7 +237,7 @@ async function activeCourses(context) {
   await visible(page, "#dsa-forget-lecture");
   assert.equal(await href(page, "#study-open"), base + math);
   assert.equal(await href(page, "#dsa-study-open"), base + paths[2]);
-  assert.equal(await href(page, "#dsa-home-companion"), unit + "&view=companion&lesson=3");
+  assert.equal(await href(page, "#dsa-home-companion"), unit + "1&view=companion&lesson=3");
   await press(page, "#forget-lecture");
   assert.equal(await local(page, "portal-last-CSEG2006"), null);
   assert.equal(await local(page, "portal-last-dsa"), paths[2]);

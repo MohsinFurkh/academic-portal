@@ -92,7 +92,7 @@ for (const course of index.window.portalCourses) {
   }
 }
 assert.deepEqual(new Set(readdirSync(new URL(assets, root))), manifest);
-assert.equal(coursePaths.size, 300);
+assert.equal(coursePaths.size, 367);
 assert.equal(syllabusOnly, 5);
 
 const sandbox = fresh();

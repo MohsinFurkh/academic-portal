@@ -54,8 +54,6 @@ def catalogue():
                 continue
             key = lookup[path] if cid == "ml" else rec.get("u") or "Lab"
             title = re.sub(r"^Lecture\s+\d+\s*[–—·:-]\s*", "", rec["t"], flags=re.I)
-            if cid == "dsa" and path.endswith("StacksQueues.html"):
-                title = "Stacks, queues and priority queues"
             item = dict(path=path, title=title, kind=rec["k"])
             if path in ASSESSMENT_FORMS:
                 item["assessment"] = True

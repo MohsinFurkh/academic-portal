@@ -45,9 +45,6 @@ def read_page(path):
     page = Page()
     page.feed(html)
     page.close()
-    # This interactive page builds one section per ALGO_DATA entry at runtime.
-    if path == "Data Structures and Algorithms/AlgorithmDesign.html" and 'id="${data.id}"' in html:
-        page.targets.update(re.findall(r"""(?m)^\s*id:\s*['"]([\w-]+)['"]""", html))
     # The learning page creates these sections only in the unit revision view.
     if path == "learning.html" and 'src="assets/learning-page.js"' in html:
         script = (ROOT / "assets/learning-page.js").read_text(encoding="utf-8")

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en" data-base="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L03 · Garbage collection and compaction · Mohsin Furkh Dar</title>
+<meta name="description" content="An editor closes a document whose objects still point to one another. Can their memory be reclaimed? Trace which objects the running program can still reach, then examine whether the remaining free space is usable.">
+<meta name="author" content="Mohsin Furkh Dar">
+<link rel="canonical" href="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20I/L03_compaction.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Mohsin Furkh Dar — Academic Portal">
+<meta property="og:title" content="L03 · Garbage collection and compaction">
+<meta property="og:description" content="An editor closes a document whose objects still point to one another. Can their memory be reclaimed? Trace which objects the running program can still reach, then examine whether the remaining free space is usable.">
+<meta property="og:url" content="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20I/L03_compaction.html">
+<meta property="og:image" content="https://mohsinfurkh.github.io/academic-portal/images/profile_pic.jpg">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131211" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../images/icon.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<link rel="stylesheet" href="../../assets/portal.css">
+<script>(function(){try{var t=localStorage.getItem("portal-theme");if(!t)t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../Discrete%20Mathematics/assets/course.css">
+<link rel="stylesheet" href="../../assets/dsa.css">
+<script defer src="../../assets/dsa.js"></script>
+<!-- portal:study -->
+<link rel="stylesheet" href="../../assets/learning.css">
+<script defer src="../../assets/learning-index.js"></script>
+<script defer src="../../assets/learning.js"></script>
+<!-- /portal:study -->
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="masthead">
+<div class="wrap masthead__inner">
+<a class="brand" href="../../index.html">
+<span class="brand__name">Mohsin Furkh Dar</span>
+<span class="brand__role">Assistant Professor &middot; UPES</span>
+</a>
+<nav id="site-nav" class="nav" data-open="false" aria-label="Main">
+<ul style="display:contents"><li><a class="nav__link" href="../../index.html#courses" aria-current="page">Courses</a></li><li><a class="nav__link" href="../../index.html#assessments">Assessments</a></li><li><a class="nav__link" href="../../research.html">Research</a></li><li><a class="nav__link" href="../../blog/index.html">Blog</a></li><li><a class="nav__link" href="../../about.html">About</a></li></ul>
+</nav>
+
+<div class="masthead__tools">
+<button class="icon-btn search-toggle" type="button" aria-expanded="false"
+        aria-controls="masthead-search" aria-label="Search the portal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg></button>
+<button class="icon-btn theme-toggle" type="button" aria-label="Switch theme">
+<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+</button>
+<button class="icon-btn nav-toggle" type="button" aria-expanded="false"
+        aria-controls="site-nav" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+</div>
+</div>
+<div class="masthead__search" id="masthead-search" data-open="false">
+<div class="wrap"><div class="search" data-search data-open="false" data-has-query="false">
+<div class="search__field">
+<svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg>
+<input class="search__input" type="search" id="portal-search-nav" role="combobox"
+       aria-expanded="false" aria-controls="portal-results-nav" aria-autocomplete="list"
+       autocomplete="off" spellcheck="false"
+       placeholder="Search courses, topics and resources" aria-label="Search courses, topics and resources">
+<button class="search__clear" type="button" aria-label="Clear search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+<kbd class="search__hint">/</kbd>
+</div>
+<div class="search__panel" id="portal-results-nav" role="listbox" aria-label="Search results"></div>
+</div>
+</div>
+</div>
+</header>
+<main id="main">
+
+<div class="wrap dm dsa">
+<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="../../index.html#courses">Courses</a></li><li><a href="../index.html">Data Structures &amp; Algorithms</a></li><li><a href="../index.html#unit-I">Unit I</a></li><li>Lecture 03</li></ol></nav>
+<header class="page-head"><p class="label label--accent">Unit I &nbsp; / &nbsp; Introduction &nbsp; / &nbsp; Lecture 03 of 60</p>
+<h1 class="page-head__title">Garbage collection and compaction</h1><p class="lead">An editor closes a document whose objects still point to one another. Can their memory be reclaimed? Trace which objects the running program can still reach, then examine whether the remaining free space is usable.</p></header>
+<div class="split"><aside class="split__aside"><p class="label">In this lecture</p><nav class="toc" aria-label="In this lecture"><a class="toc__link" href="#ideas">Concepts</a><a class="toc__link" href="#trace">Step through</a><a class="toc__link" href="#activity">Explore</a><a class="toc__link" href="#example">Worked example</a><a class="toc__link" href="#method">Implementation</a><a class="toc__link" href="#practice">Practice</a></nav></aside><article class="notes">
+<section id="ideas"><span class="label">Concepts</span><h2>Start from roots</h2>
+<p>A managed runtime knows which live references in stacks, registers and global variables are roots. Following references from those roots identifies reachable objects. A cycle with no path from any root is unreachable even if every object in it has an incoming reference.</p><h3>Compare collection strategies</h3><p>Reference counting decrements a count when a reference disappears and can reclaim an object at zero. A plain counter misses isolated cycles. A tracing collector marks reachable objects once and sweeps unmarked ones. A full mark and sweep scans objects and reachable references, usually O(V + E) for V objects and E references.</p>
+<h3>Explain fragmentation</h3><p>External fragmentation leaves enough free bytes in total but splits them into small holes. Internal fragmentation is unused space inside allocated blocks, for example from rounding a request to an allocation class. Compaction moves survivors together to coalesce free space.</p>
+<h3>Know when movement is safe</h3><p>A moving collector must update every live reference or use stable handles. C has no automatic tracing collector. Arbitrary malloc objects cannot safely be moved behind raw pointers. Explicit free, documented ownership and carefully controlled arrays of handles are practical C techniques.</p>
+</section>
+<section id="trace"><span class="label">Step by step</span><h2>Which objects survive when the only root points to A, A points to C, and B and D point to each other?</h2>
+<div class="trace"><ol><li><div class="cells"><span class="cell hot">A→C</span><span class="cell">B→D</span><span class="cell">C</span><span class="cell">D→B</span></div><p>Begin with A on the work stack. All mark bits are clear.</p></li><li><div class="cells"><span class="cell hot">A ✓</span><span class="cell">B→D</span><span class="cell hot">C</span><span class="cell">D→B</span></div><p>Mark A and put its child C on the stack.</p></li><li><div class="cells"><span class="cell">A ✓</span><span class="cell">B→D</span><span class="cell hot">C ✓</span><span class="cell">D→B</span></div><p>Mark C. It has no outgoing links, so tracing ends.</p></li><li><div class="cells"><span class="cell">A ✓</span><span class="cell hot">free</span><span class="cell">C ✓</span><span class="cell hot">free</span></div><p>Sweep B and D. References within their unreachable cycle do not save them.</p></li><li><div class="cells"><span class="cell hot">A→C</span><span class="cell hot">C</span><span class="cell">free</span><span class="cell">free</span></div><p>Move C next to A and fix A&#x27;s reference. Two adjacent slots are now free.</p></li></ol></div></section>
+<section id="activity"><span class="label">Interactive visualisation</span>
+<h2>Try a different input</h2><div class="lab sandbox" data-model="3" hidden></div>
+<noscript>Enable JavaScript to change inputs. You can still follow the steps and solve the questions on this page.</noscript></section>
+<section id="example"><span class="label">Worked example</span><h2>A 24-byte arena holds live A (6 bytes), a 5-byte hole, live B (4 bytes), then a 9-byte hole. Can it satisfy a 12-byte contiguous request, ignoring alignment?</h2><ol><li>There are 5 + 9 = 14 free bytes, but the largest free run contains only 9 bytes.</li><li>With permission to relocate objects, move B from offset 11 to offset 6, placing it immediately after A.</li><li>Fix references to B. The two live objects now occupy offsets 0 through 9.</li><li>Offsets 10 through 23 form a 14-byte run. Allocate 12 bytes and leave two free.</li></ol></section>
+<section id="method"><span class="label">Implementation</span><h2>From the idea to code</h2><pre tabindex="0" aria-label="Code listing"><code>// Pseudocode for a tracing collector
+for each object x:
+    x.marked = false
+work = stack of non-null roots
+while work is not empty:
+    x = work.pop()
+    if x.marked: continue
+    x.marked = true
+    for each non-null reference y in x:
+        work.push(y)
+for each allocated object x:
+    if not x.marked: reclaim(x)</code></pre></section>
+<section id="practice"><span class="label">Practice</span><h2>Check your reasoning</h2>
+<div class="exercise"><span class="label">Warm-up</span><p>A root reaches P, P reaches Q, and R points to P. Does R survive a tracing collection?</p>
+<details><summary>Show solution</summary><p>Only if another path reaches R. Traversal follows outgoing references. The edge from R to P gives no path back to R.</p></details></div><div class="exercise"><span class="label">Apply</span><p>Why can two isolated objects pointing to each other survive simple reference counting?</p>
+<details><summary>Show solution</summary><p>Each still has an incoming reference and its count stays at least one. Neither reaches zero, even after all external references disappear.</p></details></div><div class="exercise"><span class="label">Challenge</span><p>Three free runs contain 8, 6 and 7 bytes. Can a 15-byte object fit before and after full compaction? Assume no alignment constraints or pinned objects.</p>
+<details><summary>Show solution</summary><p>Before compaction the largest run is 8, so the answer is no. After compaction the combined run has 21 bytes. The object fits and leaves 6 bytes.</p></details></div></section>
+<nav class="pager" aria-label="Adjacent lessons"><a href="L02_storage.html"><span>Lecture 02</span>Storage and dynamic memory</a><a href="L04_recursion.html"><span>Lecture 04</span>Iteration and recursion</a></nav></article></div></div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div class="site-footer__grid">
+<div>
+<p class="site-footer__name">Mohsin Furkh Dar</p>
+<p class="site-footer__role">Assistant Professor<br>School of Computer Science, UPES</p>
+</div>
+<div>
+<p class="site-footer__col-head">Portal</p>
+<div class="site-footer__links">
+<a href="../../index.html#courses">Courses</a>
+<a href="../../research.html">Research</a>
+<a href="../../blog/index.html">Blog</a>
+<a href="../../about.html">About</a>
+<a href="../../quiz/index.html">Classroom quiz</a>
+<a href="../../exam/index.html">Class test</a>
+<a href="../../assignment/index.html">Assignments</a>
+</div>
+</div>
+<div>
+<p class="site-footer__col-head">Elsewhere</p>
+<div class="site-footer__links">
+<a href="mailto:mohsin.dar@ddn.upes.ac.in">Email</a>
+<a href="https://scholar.google.com/citations?user=DGm9l2wAAAAJ&hl=en" rel="noopener">Google Scholar</a>
+<a href="https://orcid.org/0000-0003-1756-9087" rel="noopener">ORCID</a>
+<a href="https://www.linkedin.com/in/mohsinfurkh/" rel="noopener">LinkedIn</a>
+<a href="https://github.com/mohsinfurkh" rel="noopener">GitHub</a>
+<a href="https://mohsinfurkh.github.io/" rel="noopener">Portfolio</a>
+</div>
+</div>
+</div>
+<div class="site-footer__base">
+<span>&copy; 2026 Mohsin Furkh Dar</span>
+<span>School of Computer Science &middot; UPES</span>
+</div>
+</div>
+</footer>
+<script src="../../assets/portal.js" defer></script>
+</body>
+</html>

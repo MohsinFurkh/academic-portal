@@ -82,13 +82,14 @@ COURSES = [
         # CSEG2079 applies to the B.Tech section only. Keep the shared DSA ID.
         "code": "",
         "search_code": "CSEG2079",
+        "syllabus_code": "CSEG1043",
         "audience": "MSc Data Science · B.Tech CSE (CSEG2079)",
         "aliases": "DSA Algorithms and Data Structures BTech",
         "field": "Core CS",
         "session": "current",
         "status": "current",
-        "desc": "Interactive lessons on arrays, stacks, queues and algorithm design.",
-        "meta": ["9 topics", "3 published"],
+        "desc": "Interactive C lessons on arrays, linked lists, stacks, queues, trees, heaps, hash tables, graphs, sorting and searching.",
+        "meta": ["6 units", "60 lectures", "10 labs"],
     },
 
     # ---- Open ------------------------------------------------------------

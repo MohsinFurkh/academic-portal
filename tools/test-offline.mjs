@@ -289,6 +289,24 @@ try {
     assert.ok(await page.$('.learn-tools [data-field="'+field+'"][aria-pressed=true]'));
   await page.click('.learn-tools [data-field="note"]');
   assert.equal(await page.$eval("portal-study >>> textarea",el=>el.value),note);
+  await open("Data Structures and Algorithms/index.html");
+  for (let i=1;i<=6;i++) assert.equal((await command("download","dsa:"+i)).ok,true);
+  await network(false);
+  for (let i=1;i<=6;i++) {
+    const lessons=units["dsa:"+i].lessons;
+    for (const path of [lessons[0],lessons.at(-1)]) {
+      await open(path);
+      await page.waitForSelector(".sandbox output",{visible:true});
+      assert.equal(await page.$$eval("#practice details",ds=>ds.length),3);
+    }
+  }
+  await open("learning.html?course=dsa&unit=5&view=companion&lesson=10");
+  await page.waitForSelector("#coach-question");
+  await page.type("#coach-question","tentative distances");
+  await page.click("#coach-ask");
+  await page.waitForSelector(".coach-answer .coach-source");
+  await network(true);
+  console.log("PASS offline DSA lectures, labs and local companion after downloading all six units");
   assert.deepEqual(errors,[]);
   console.log("PASS reconnect, refresh, remove, clear, correct 503 and persistence of notes, bookmarks and progress");
 } finally {

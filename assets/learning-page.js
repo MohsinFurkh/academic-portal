@@ -122,7 +122,7 @@
     if (showNotes) {
       meta.prepend(node("span","", (across.checked ? item.course.title + " · " : "") + unitLabel(item.unit)));
     }
-    if (item.course.id === "math") meta.append(anchor("Practice",url(item.path) + "#practice"));
+    if (["math","dsa"].includes(item.course.id)) meta.append(anchor("Practice",url(item.path) + "#practice"));
     info.append(meta,name);
     for (const field of fields) tools.append(S.action(item,field,status,true));
     li.append(completion,info,tools);
@@ -263,8 +263,8 @@
     const resources = section("Study this unit");
     resources.classList.add("learn-revisit");
     resources.append(anchor("Open the roadmap",destination(course,unit)));
-    if (course.id === "math") for (const item of unit.items) {
-      resources.append(anchor("Lecture " + item.n + " practice",url(item.path) + "#practice"));
+    if (["math","dsa"].includes(course.id)) for (const item of unit.items) {
+      resources.append(anchor((item.n ? "Lecture " + item.n : item.title) + " practice",url(item.path) + "#practice"));
     }
     footerNav();
     let closed;

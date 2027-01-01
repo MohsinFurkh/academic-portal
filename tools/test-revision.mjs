@@ -171,7 +171,7 @@ try {
   await pages[0].goto(base + "learning.html?view=revision");
   const catalogue = await pages[0].evaluate(() => window.portalCourses.map(c => ({
     course:c.id, folder:c.guide.split("/")[0], units:c.units.map(u =>
-      ({label:u.label, paths:c.id === "math" ? u.items.map(i => i.path) : []}))
+      ({label:u.label, paths:["math","dsa"].includes(c.id) ? u.items.map(i => i.path) : []}))
   })));
   assert.deepEqual(catalogue.map(c => c.folder).sort(), Object.keys(sheets).sort());
   const jobs = [];

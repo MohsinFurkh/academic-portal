@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en" data-base="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab 07 · Hash tables under collisions · Mohsin Furkh Dar</title>
+<meta name="description" content="Several catalogue keys land in the same bucket. Compare the paths a lookup follows in separate chaining and linear probing.">
+<meta name="author" content="Mohsin Furkh Dar">
+<link rel="canonical" href="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20V/Lab07.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Mohsin Furkh Dar — Academic Portal">
+<meta property="og:title" content="Lab 07 · Hash tables under collisions">
+<meta property="og:description" content="Several catalogue keys land in the same bucket. Compare the paths a lookup follows in separate chaining and linear probing.">
+<meta property="og:url" content="https://mohsinfurkh.github.io/academic-portal/Data%20Structures%20and%20Algorithms/Unit%20V/Lab07.html">
+<meta property="og:image" content="https://mohsinfurkh.github.io/academic-portal/images/profile_pic.jpg">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131211" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../images/icon.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<link rel="stylesheet" href="../../assets/portal.css">
+<script>(function(){try{var t=localStorage.getItem("portal-theme");if(!t)t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<link rel="stylesheet" href="../../Discrete%20Mathematics/assets/course.css">
+<link rel="stylesheet" href="../../assets/dsa.css">
+<script defer src="../../assets/dsa.js"></script>
+<!-- portal:study -->
+<link rel="stylesheet" href="../../assets/learning.css">
+<script defer src="../../assets/learning-index.js"></script>
+<script defer src="../../assets/learning.js"></script>
+<!-- /portal:study -->
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="masthead">
+<div class="wrap masthead__inner">
+<a class="brand" href="../../index.html">
+<span class="brand__name">Mohsin Furkh Dar</span>
+<span class="brand__role">Assistant Professor &middot; UPES</span>
+</a>
+<nav id="site-nav" class="nav" data-open="false" aria-label="Main">
+<ul style="display:contents"><li><a class="nav__link" href="../../index.html#courses" aria-current="page">Courses</a></li><li><a class="nav__link" href="../../index.html#assessments">Assessments</a></li><li><a class="nav__link" href="../../research.html">Research</a></li><li><a class="nav__link" href="../../blog/index.html">Blog</a></li><li><a class="nav__link" href="../../about.html">About</a></li></ul>
+</nav>
+
+<div class="masthead__tools">
+<button class="icon-btn search-toggle" type="button" aria-expanded="false"
+        aria-controls="masthead-search" aria-label="Search the portal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg></button>
+<button class="icon-btn theme-toggle" type="button" aria-label="Switch theme">
+<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+</button>
+<button class="icon-btn nav-toggle" type="button" aria-expanded="false"
+        aria-controls="site-nav" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+</div>
+</div>
+<div class="masthead__search" id="masthead-search" data-open="false">
+<div class="wrap"><div class="search" data-search data-open="false" data-has-query="false">
+<div class="search__field">
+<svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg>
+<input class="search__input" type="search" id="portal-search-nav" role="combobox"
+       aria-expanded="false" aria-controls="portal-results-nav" aria-autocomplete="list"
+       autocomplete="off" spellcheck="false"
+       placeholder="Search courses, topics and resources" aria-label="Search courses, topics and resources">
+<button class="search__clear" type="button" aria-label="Clear search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+<kbd class="search__hint">/</kbd>
+</div>
+<div class="search__panel" id="portal-results-nav" role="listbox" aria-label="Search results"></div>
+</div>
+</div>
+</div>
+</header>
+<main id="main">
+
+<div class="wrap dm dsa">
+<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="../../index.html#courses">Courses</a></li><li><a href="../index.html">Data Structures &amp; Algorithms</a></li><li><a href="../index.html#labs">Programming labs</a></li><li>Lab 07</li></ol></nav>
+<header class="page-head"><p class="label label--accent">Unit V &nbsp; / &nbsp; Hash tables and graphs &nbsp; / &nbsp; Lab 07 of 10</p>
+<h1 class="page-head__title">Hash tables under collisions</h1><p class="lead">Several catalogue keys land in the same bucket. Compare the paths a lookup follows in separate chaining and linear probing.</p></header>
+<div class="split"><aside class="split__aside"><p class="label">In this lab</p><nav class="toc" aria-label="In this lab"><a class="toc__link" href="#ideas">Brief</a><a class="toc__link" href="#method">Test cases</a><a class="toc__link" href="#activity">Explore</a><a class="toc__link" href="#reference">C program</a><a class="toc__link" href="#practice">Practice</a></nav></aside><article class="notes">
+<section id="ideas"><span class="label">Experiment 7 · 3 hours</span>
+<h2>Implementation brief</h2><p>Implement insert and find using h(k) = k mod 7 on nonnegative keys. Distinguish a free slot from a deleted one.</p><ol><li>Insert 10, 17, 24 and 5. Use head insertion in each chain and advance one slot at a time in the probing table.</li><li>Count probes for present and absent keys. Limit probing to one full circuit and handle a full table.</li><li>Delete 17, verify that 24 remains visible, then rebuild for a larger prime capacity and recompute each bucket.</li></ol>
+<p class="reading"><strong>Related lectures</strong> <a href="../Unit%20V/L43_hash-functions.html">L43 Hash functions and table indices</a> · <a href="../Unit%20V/L44_chaining.html">L44 Collisions and separate chaining</a> · <a href="../Unit%20V/L45_probing.html">L45 Open addressing and deletion</a> · <a href="../Unit%20V/L46_load-factor.html">L46 Load factor, resizing and symbol tables</a></p></section>
+<section id="method"><span class="label">Worked example</span><h2>Test your implementation</h2><p>The first three keys all have remainder 3. Linear probing places them at 3, 4 and 5. The key 5 therefore occupies 6. The chain for bucket 3 has head 24 followed by 17 and 10.</p>
+<div class="scroll-table" tabindex="0" role="region" aria-label="Test cases"><table><thead><tr><th>Test</th><th>Expected behaviour</th></tr></thead><tbody><tr><td>Look up 24</td><td>Probing finds it at 5. Chaining finds it at the head of bucket 3.</td></tr><tr><td>Look up 31</td><td>No match. Stop at a never-used slot or the end of the chain.</td></tr><tr><td>Remove 17, then find 24</td><td>A tombstone at index 4 keeps the probe path intact.</td></tr></tbody></table></div>
+<p>Record the actual result for each case. Add an edge case of your own and explain the time and extra space used by your implementation.</p></section>
+<section id="activity"><span class="label">Interactive visualisation</span>
+<h2>Try a different input</h2><div class="lab sandbox" data-model="45" hidden></div>
+<noscript>Enable JavaScript to change inputs. You can still follow the steps and solve the questions on this page.</noscript></section>
+<section id="reference"><span class="label">Reference implementation</span><h2>Run the core case in C11</h2>
+<p>This small program demonstrates the core operation. Extend it to cover the full brief and test cases above.</p>
+<details><summary>Show reference program</summary><pre tabindex="0" aria-label="Code listing"><code>// Lab 7. Linear probing and separate chaining, without deletion.
+#include &lt;stdbool.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+enum { M = 7 };
+typedef struct { bool used; unsigned key; } Slot;
+typedef struct Node { unsigned key; struct Node *next; } Node;
+
+// Return the matching slot, the first vacancy, or M if full.
+static size_t probe(const Slot table[], unsigned key) {
+    size_t i = key % M;
+    for (size_t step = 0; step &lt; M; ++step) {
+        if (!table[i].used || table[i].key == key) return i;
+        i = (i + 1) % M;
+    }
+    return M;
+}
+
+static bool contains(const Node *p, unsigned key) {
+    for (; p; p = p-&gt;next)
+        if (p-&gt;key == key) return true;
+    return false;
+}
+
+int main(void) {
+    unsigned keys[] = {10, 17, 24, 5};
+    Slot table[M] = {0};
+    Node *heads[M] = {0};
+    // One node per input key. The pool lives as long as the table.
+    Node pool[sizeof keys / sizeof keys[0]];
+    for (size_t i = 0; i &lt; sizeof keys / sizeof keys[0]; ++i) {
+        unsigned k = keys[i];
+        size_t j = probe(table, k);
+        if (j == M) return EXIT_FAILURE;
+        if (table[j].used) continue;
+        table[j] = (Slot){true, k};
+        pool[i] = (Node){k, heads[k % M]};
+        heads[k % M] = &amp;pool[i];
+    }
+
+    size_t j = probe(table, 24);
+    if (j == M || !table[j].used) return EXIT_FAILURE;
+    printf(&quot;24 at slot %zu\nBucket 3:&quot;, j);
+    for (Node *p = heads[3]; p; p = p-&gt;next)
+        printf(&quot; %u&quot;, p-&gt;key);
+    putchar(&#x27;\n&#x27;);
+    j = probe(table, 31);
+    if ((j == M || !table[j].used) &amp;&amp; !contains(heads[31 % M], 31))
+        puts(&quot;31 absent&quot;);
+    else
+        return EXIT_FAILURE;
+    return EXIT_SUCCESS;
+}</code></pre>
+<p>Save as lab07.c and compile with a C11 compiler.</p><pre tabindex="0" aria-label="Code listing"><code>cc -std=c11 -Wall -Wextra -pedantic lab07.c -o lab07
+./lab07</code></pre>
+<h3>Expected output</h3><pre tabindex="0" aria-label="Code listing"><code>24 at slot 5
+Bucket 3: 24 17 10
+31 absent</code></pre></details></section>
+<section id="practice"><span class="label">Practice</span><h2>Check your reasoning</h2>
+<div class="exercise"><span class="label">Warm-up</span><p>What is the load factor after four insertions?</p>
+<details><summary>Show solution</summary><p>There are four entries and seven buckets, so α = 4/7 ≈ 0.571.</p></details></div><div class="exercise"><span class="label">Apply</span><p>How many slots are inspected for absent key 31 before deletion?</p>
+<details><summary>Show solution</summary><p>Start at 3 and inspect 3, 4, 5, 6 and 0. Slot 0 has never been used, so five inspections suffice.</p></details></div><div class="exercise"><span class="label">Challenge</span><p>When may an insertion reuse a tombstone in a dictionary with unique keys?</p>
+<details><summary>Show solution</summary><p>Remember the earliest tombstone, but keep probing until the key is found, a never-used slot appears or the circuit ends. Only then can a new key be placed without creating a duplicate.</p></details></div></section>
+<nav class="pager" aria-label="Adjacent lessons"><a href="../Unit%20IV/Lab06.html"><span>Lab 06</span>Build a heap and dispatch the maximum</a><a href="Lab08.html"><span>Lab 08</span>Graph traversal and reachability</a></nav></article></div></div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div class="site-footer__grid">
+<div>
+<p class="site-footer__name">Mohsin Furkh Dar</p>
+<p class="site-footer__role">Assistant Professor<br>School of Computer Science, UPES</p>
+</div>
+<div>
+<p class="site-footer__col-head">Portal</p>
+<div class="site-footer__links">
+<a href="../../index.html#courses">Courses</a>
+<a href="../../research.html">Research</a>
+<a href="../../blog/index.html">Blog</a>
+<a href="../../about.html">About</a>
+<a href="../../quiz/index.html">Classroom quiz</a>
+<a href="../../exam/index.html">Class test</a>
+<a href="../../assignment/index.html">Assignments</a>
+</div>
+</div>
+<div>
+<p class="site-footer__col-head">Elsewhere</p>
+<div class="site-footer__links">
+<a href="mailto:mohsin.dar@ddn.upes.ac.in">Email</a>
+<a href="https://scholar.google.com/citations?user=DGm9l2wAAAAJ&hl=en" rel="noopener">Google Scholar</a>
+<a href="https://orcid.org/0000-0003-1756-9087" rel="noopener">ORCID</a>
+<a href="https://www.linkedin.com/in/mohsinfurkh/" rel="noopener">LinkedIn</a>
+<a href="https://github.com/mohsinfurkh" rel="noopener">GitHub</a>
+<a href="https://mohsinfurkh.github.io/" rel="noopener">Portfolio</a>
+</div>
+</div>
+</div>
+<div class="site-footer__base">
+<span>&copy; 2026 Mohsin Furkh Dar</span>
+<span>School of Computer Science &middot; UPES</span>
+</div>
+</div>
+</footer>
+<script src="../../assets/portal.js" defer></script>
+</body>
+</html>

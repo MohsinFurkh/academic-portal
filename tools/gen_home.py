@@ -19,7 +19,7 @@ def active_course(course):
     prefix = "" if cid == "math" else cid + "-"  # Preserve existing homepage IDs.
     with open(os.path.join(ROOT, folder, "index.html"), encoding="utf-8") as fh:
         guide = BeautifulSoup(fh, "html.parser")
-    units = guide.select("section.group[id^=unit-]")
+    units = guide.select("section.group[id^=unit-], section.group#labs")
     noun = "lecture" if units else "topic"
     learning = "learning.html?course=" + cid
     groups, lessons = [], []
@@ -40,7 +40,7 @@ def active_course(course):
             exercise = row.select_one('a[href$="#practice"]')
             practice = (folder + "/" + exercise["href"] if exercise else
                         f"{learning}&unit={index}&view=revision#practice")
-            loc = f"{label} · Lecture {n}" if units else f"Topic {n}"
+            loc = f"Lab {n}" if unit.get("id") == "labs" else (f"{label} · Lecture {n}" if units else f"Topic {n}")
             lessons.append((loc, title, href, practice))
             options.append(f'<option value="{S.esc(href)}" data-label="{S.esc(loc)}" '
                            f'data-practice="{S.esc(practice)}">{n} · {S.esc(title)}</option>')
@@ -48,14 +48,14 @@ def active_course(course):
             groups.append(f'<optgroup label="{S.esc(group)}">' + "\n".join(options) + '</optgroup>')
     loc, title, href, practice = lessons[0]
     audience = course["audience"] + (" · " + course["code"] if course["code"] else "")
-    guide_link = f"All {len(guide.select('.entry'))} {noun}s"
+    guide_link = "Course guide" if guide.select_one("#labs") else f"All {len(lessons)} {noun}s"
     roadmap = "learning.html" if cid == "math" else learning
     return f"""<section class="study__course" data-course="{cid}" data-noun="{noun}" aria-labelledby="{cid}-heading">
 <h2 class="study__title" id="{cid}-heading"><a href="{S.esc(folder)}/index.html">{course['title']}</a></h2>
 <p class="study__audience">{S.esc(audience)}</p>
 <div class="study__picker">
 <span id="{prefix}lecture-label">{S.esc(loc)}</span>
-<select hidden id="{prefix}lecture-picker" aria-label="Choose a {noun} for {course['title']}">{''.join(groups)}</select>
+<select hidden id="{prefix}lecture-picker" aria-label="Choose a {noun}{' or lab' if guide.select_one('#labs') else ''} for {course['title']}">{''.join(groups)}</select>
 </div>
 <p id="{prefix}lecture-title" class="study__lesson" aria-live="polite">{S.esc(title)}</p>
 <div class="study__actions">

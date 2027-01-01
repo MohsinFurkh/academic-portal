@@ -123,6 +123,16 @@ try {
           const url = base + file.split("/").map(encodeURIComponent).join("/");
           const response = await page.goto(url, { waitUntil: "load", timeout: 12000 });
           if (!response?.ok()) throw new Error("HTTP " + response?.status());
+          // A zero-delay redirect replaces the document after the first load.
+          // Verify its destination and measure the page a bookmarked URL opens.
+          const redirect = readFileSync(resolve(root, file), "utf8")
+            .match(/<meta http-equiv="refresh" content="0; url=([^"]+)"/i);
+          if (redirect) {
+            const target = new URL(redirect[1], url).href;
+            if (!target.startsWith(base)) throw new Error("Unexpected external redirect");
+            await page.waitForFunction(expected => location.href === expected &&
+              document.readyState === "complete", {timeout:6000}, target);
+          }
           const result = await page.evaluate(measure, width);
           if (!result) continue;
           const { scroll, client, scale, suspects } = result;

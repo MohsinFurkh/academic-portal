@@ -324,7 +324,7 @@ async function mobile(context){
       done++;
     } catch(e){throw new Error(c.id+" unit "+(i+1)+" — "+e.message);}
   }
-  assert.equal(done,74);
+  assert.equal(done,79);
   console.log("PASS",done,"units × five companion modes at 320 px");
 }
 
